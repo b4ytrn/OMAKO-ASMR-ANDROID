@@ -41,11 +41,6 @@ class MpvAudioEngine @Inject constructor(
     private var exoPollRunnable: Runnable? = null
 
     companion object {
-        private const val MPV_FORMAT_STRING = 1
-        private const val MPV_FORMAT_FLAG = 3
-        private const val MPV_FORMAT_INT64 = 4
-        private const val MPV_FORMAT_DOUBLE = 5
-
         private const val MPV_EVENT_START_FILE = 6
         private const val MPV_EVENT_END_FILE = 7
         private const val MPV_EVENT_FILE_LOADED = 8
@@ -66,13 +61,13 @@ class MpvAudioEngine @Inject constructor(
             MPVLib.setOptionString("keep-open", "no")
             MPVLib.init()
 
-            MPVLib.observeProperty("time-pos", MPV_FORMAT_DOUBLE)
-            MPVLib.observeProperty("duration", MPV_FORMAT_DOUBLE)
-            MPVLib.observeProperty("pause", MPV_FORMAT_FLAG)
-            MPVLib.observeProperty("paused-for-cache", MPV_FORMAT_FLAG)
-            MPVLib.observeProperty("demuxer-cache-duration", MPV_FORMAT_DOUBLE)
-            MPVLib.observeProperty("audio-params/samplerate", MPV_FORMAT_INT64)
-            MPVLib.observeProperty("eof-reached", MPV_FORMAT_FLAG)
+            MPVLib.observeProperty("time-pos", MPVLib.MPV_FORMAT_DOUBLE)
+            MPVLib.observeProperty("duration", MPVLib.MPV_FORMAT_DOUBLE)
+            MPVLib.observeProperty("pause", MPVLib.MPV_FORMAT_FLAG)
+            MPVLib.observeProperty("paused-for-cache", MPVLib.MPV_FORMAT_FLAG)
+            MPVLib.observeProperty("demuxer-cache-duration", MPVLib.MPV_FORMAT_DOUBLE)
+            MPVLib.observeProperty("audio-params/samplerate", MPVLib.MPV_FORMAT_INT64)
+            MPVLib.observeProperty("eof-reached", MPVLib.MPV_FORMAT_FLAG)
 
             val proxy = Proxy.newProxyInstance(
                 MPVLib.EventObserver::class.java.classLoader,
