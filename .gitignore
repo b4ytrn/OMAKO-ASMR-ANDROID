@@ -1,0 +1,16 @@
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+bin/
+gen/
+out/
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+dist_android/
+app/release.keystore

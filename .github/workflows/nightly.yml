@@ -1,0 +1,99 @@
+name: Nightly Android Build & Release
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  schedule:
+    - cron: "0 18 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+          validate-wrappers: false
+
+      - name: Run Unit Tests & Lint
+        run: gradle testDebugUnitTest lintDebug
+
+      - name: Build APK (Signed Release if secrets exist, else Debug APK)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p dist_android
+          VERSION_CODE="${{ github.run_number }}"
+          VERSION_NAME="nightly-$(git rev-parse --short HEAD)"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > app/release.keystore
+            gradle assembleRelease \
+              -PversionCode="$VERSION_CODE" \
+              -PversionName="$VERSION_NAME" \
+              -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
+              -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+            APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n1)
+          else
+            gradle assembleDebug \
+              -PversionCode="$VERSION_CODE" \
+              -PversionName="$VERSION_NAME"
+            APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -n1)
+          fi
+          test -n "$APK"
+          cp "$APK" dist_android/OMAKO-ASMR-Android.apk
+          ls -lh dist_android/
+
+      - name: Update nightly tag to current commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -fa nightly -m "Nightly Android build (${{ github.sha }})"
+          git push -f origin nightly
+
+      - name: Upload to Nightly Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: nightly
+          name: OMAKO-ASMR Android Nightly Build
+          prerelease: true
+          make_latest: false
+          body: |
+            Automated Android APK build (`OMAKO-ASMR-Android.apk`).
+
+            - **Commit:** `${{ github.sha }}`
+            - **Branch:** `${{ github.ref_name }}`
+            - **Workflow Run:** ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          files: |
+            dist_android/OMAKO-ASMR-Android.apk

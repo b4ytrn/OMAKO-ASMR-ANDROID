@@ -1,0 +1,77 @@
+package com.omako.asmr
+
+import com.omako.asmr.domain.parser.LrcVttSrtParser
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LrcVttSrtParserTest {
+
+    @Test
+    fun parseLrcWithOffsetAndMultiTimestamps() {
+        val raw = """
+            [offset:500]
+            [00:01.50]First line
+            [00:05.250][00:10.00]Repeated line
+        """.trimIndent()
+
+        val doc = LrcVttSrtParser.parse(raw, "lrc")
+        assertEquals(500, doc.offsetMs)
+        assertEquals(3, doc.lines.size)
+        assertEquals(1500L, doc.lines[0].timeMs)
+        assertEquals("First line", doc.lines[0].text)
+        assertEquals(5250L, doc.lines[1].timeMs)
+        assertEquals(10000L, doc.lines[2].timeMs)
+        assertEquals("Repeated line", doc.lines[2].text)
+
+        // With offset=500ms, at positionMs=1900 adjustedPos=1400 < 1500 -> -1
+        assertEquals(-1, doc.findActiveIndex(1900L, 0))
+        // At positionMs=2000 adjustedPos=1500 -> index 0
+        assertEquals(0, doc.findActiveIndex(2000L, 0))
+        // At positionMs=6000 adjustedPos=5500 -> index 1
+        assertEquals(1, doc.findActiveIndex(6000L, 0))
+        // User offset -500ms -> adjustedPos=5500+500=6000 -> still index 1
+        assertEquals(1, doc.findActiveIndex(6000L, -500))
+    }
+
+    @Test
+    fun parseVttStripsHtmlTags() {
+        val raw = """
+            WEBVTT
+
+            00:00:02.500 --> 00:00:05.000
+            <c.whisper>Hello</c> <b>world</b>
+
+            00:01:01.000 --> 00:01:04.000
+            Second cue
+        """.trimIndent()
+
+        val doc = LrcVttSrtParser.parse(raw, "vtt")
+        assertEquals(2, doc.lines.size)
+        assertEquals(2500L, doc.lines[0].timeMs)
+        assertEquals("Hello world", doc.lines[0].text)
+        assertEquals(61000L, doc.lines[1].timeMs)
+    }
+
+    @Test
+    fun parseSrtAndSerializeLrc() {
+        val raw = """
+            1
+            00:00:03,200 --> 00:00:06,000
+            <i>Whispering</i>
+
+            2
+            00:00:07,000 --> 00:00:09,000
+            Good night
+        """.trimIndent()
+
+        val doc = LrcVttSrtParser.parse(raw, "srt")
+        assertEquals(2, doc.lines.size)
+        assertEquals(3200L, doc.lines[0].timeMs)
+        assertEquals("Whispering", doc.lines[0].text)
+
+        val lrcOut = doc.toLrcString()
+        assertTrue(lrcOut.contains("[00:03.20]Whispering"))
+        assertTrue(lrcOut.contains("[00:07.00]Good night"))
+    }
+}

@@ -1,0 +1,544 @@
+package com.omako.asmr.player
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.core.content.ContextCompat
+import com.omako.asmr.core.config.AppConfig
+import com.omako.asmr.core.config.ConfigRepository
+import com.omako.asmr.core.config.HostNormalizer
+import com.omako.asmr.core.security.AppLockManager
+import com.omako.asmr.data.remote.AuthAndHostInterceptor
+import com.omako.asmr.data.remote.GoogleTranslatorClient
+import com.omako.asmr.data.repository.HistoryRepository
+import com.omako.asmr.data.repository.OfflineScannerRepository
+import com.omako.asmr.data.repository.WorkDetailRepository
+import com.omako.asmr.domain.model.AudioFxPreset
+import com.omako.asmr.domain.model.AudioFxState
+import com.omako.asmr.domain.model.BuiltInAudioFxPresets
+import com.omako.asmr.domain.model.EchoMode
+import com.omako.asmr.domain.model.PlaybackHistoryItem
+import com.omako.asmr.domain.model.WorkItem
+import com.omako.asmr.domain.model.WorkTrackNode
+import com.omako.asmr.domain.parser.LrcDocument
+import com.omako.asmr.domain.parser.LrcVttSrtParser
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+import javax.inject.Singleton
+
+enum class LoopMode { OFF, ALL, ONE }
+
+enum class SleepTimerAction { PAUSE, STOP }
+
+data class SleepTimerState(
+    val active: Boolean = false,
+    val remainingSeconds: Int = 0,
+    val action: SleepTimerAction = SleepTimerAction.PAUSE
+)
+
+data class PlayerUiState(
+    val currentWork: WorkItem? = null,
+    val queue: List<WorkTrackNode> = emptyList(),
+    val currentIndex: Int = -1,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val bufferedMs: Long = 0L,
+    val loopMode: LoopMode = LoopMode.OFF,
+    val shuffleEnabled: Boolean = false,
+    val fxState: AudioFxState = AudioFxState(),
+    val lrcDocument: LrcDocument? = null,
+    val activeLyricIndex: Int = -1,
+    val isTranslatingLyrics: Boolean = false,
+    val sleepTimer: SleepTimerState = SleepTimerState(),
+    val errorMessage: String? = null
+) {
+    val currentTrack: WorkTrackNode?
+        get() = queue.getOrNull(currentIndex)
+
+    val activeLyricText: String?
+        get() = lrcDocument?.lines?.getOrNull(activeLyricIndex)?.let { line ->
+            val trans = line.translatedText
+            if (!trans.isNullOrBlank() && trans != line.text) "${line.text}\n$trans" else line.text
+        }
+}
+
+@Singleton
+class PlaybackController @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val engine: MpvAudioEngine,
+    private val configRepository: ConfigRepository,
+    private val historyRepository: HistoryRepository,
+    private val offlineScannerRepository: OfflineScannerRepository,
+    private val workDetailRepository: WorkDetailRepository,
+    private val translatorClient: GoogleTranslatorClient,
+    private val appLockManager: AppLockManager
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val _state = MutableStateFlow(PlayerUiState())
+    val state: StateFlow<PlayerUiState> = _state.asStateFlow()
+
+    private var lastHistorySaveTimeMs = 0L
+    private var sleepJob: Job? = null
+    private var lyricLoadJob: Job? = null
+    private var lastConfig: AppConfig = AppConfig()
+    private val shuffleHistory = ArrayDeque<Int>()
+    private var handlingAutoAdvance = false
+
+    init {
+        appLockManager.onLockTriggered = { pause() }
+
+        scope.launch {
+            configRepository.configFlow.collectLatest { cfg ->
+                val prevTarget = lastConfig.subtitleTranslateTarget
+                val prevOffset = lastConfig.subtitleOffsetMs
+                lastConfig = cfg
+                val fx = cfg.toAudioFxState()
+                _state.update { it.copy(fxState = fx) }
+                engine.applyFx(fx)
+
+                if (prevOffset != cfg.subtitleOffsetMs) {
+                    refreshActiveLyricIndex(_state.value.positionMs)
+                }
+                if (prevTarget != cfg.subtitleTranslateTarget && _state.value.currentTrack != null) {
+                    loadLyricsForCurrentTrack()
+                }
+            }
+        }
+
+        scope.launch {
+            engine.snapshot.collectLatest { snap ->
+                val dur = snap.durationMs.takeIf { it > 0L }
+                    ?: ((_state.value.currentTrack?.durationSec ?: 0.0) * 1000.0).toLong().coerceAtLeast(0L)
+
+                _state.update {
+                    it.copy(
+                        isPlaying = snap.isPlaying,
+                        isBuffering = snap.isBuffering,
+                        positionMs = snap.positionMs,
+                        durationMs = dur,
+                        bufferedMs = snap.bufferedMs,
+                        errorMessage = snap.errorMessage
+                    )
+                }
+                refreshActiveLyricIndex(snap.positionMs)
+                maybeSaveHistory(force = false)
+
+                if (snap.isEnded && !handlingAutoAdvance) {
+                    handlingAutoAdvance = true
+                    onTrackEnded()
+                    handlingAutoAdvance = false
+                }
+            }
+        }
+    }
+
+    fun playWork(
+        work: WorkItem,
+        tracks: List<WorkTrackNode>,
+        startIndex: Int = 0,
+        startPositionMs: Long = 0L
+    ) {
+        if (tracks.isEmpty()) return
+        val idx = startIndex.coerceIn(0, tracks.lastIndex)
+        ensureServiceStarted()
+        _state.update {
+            it.copy(
+                currentWork = work,
+                queue = tracks,
+                currentIndex = idx,
+                lrcDocument = null,
+                activeLyricIndex = -1
+            )
+        }
+        loadAndPlayIndex(idx, startPositionMs)
+    }
+
+    fun playNextInQueue(work: WorkItem, track: WorkTrackNode) {
+        val currentQueue = _state.value.queue.toMutableList()
+        if (currentQueue.isEmpty() || _state.value.currentWork?.id != work.id) {
+            playWork(work, listOf(track), 0)
+            return
+        }
+        val insertIdx = (_state.value.currentIndex + 1).coerceIn(0, currentQueue.size)
+        currentQueue.add(insertIdx, track)
+        _state.update { it.copy(queue = currentQueue) }
+    }
+
+    fun addToQueue(work: WorkItem, track: WorkTrackNode) {
+        val currentQueue = _state.value.queue.toMutableList()
+        if (currentQueue.isEmpty()) {
+            playWork(work, listOf(track), 0)
+            return
+        }
+        currentQueue.add(track)
+        _state.update { it.copy(queue = currentQueue) }
+    }
+
+    fun playIndex(index: Int, startPositionMs: Long = 0L) {
+        val queue = _state.value.queue
+        if (index !in queue.indices) return
+        saveHistoryImmediate()
+        _state.update { it.copy(currentIndex = index, lrcDocument = null, activeLyricIndex = -1) }
+        loadAndPlayIndex(index, startPositionMs)
+    }
+
+    fun togglePlayPause() {
+        if (_state.value.isPlaying) {
+            pause()
+        } else {
+            play()
+        }
+    }
+
+    fun play() {
+        ensureServiceStarted()
+        engine.play()
+    }
+
+    fun pause() {
+        engine.pause()
+        saveHistoryImmediate()
+    }
+
+    fun stop(stopService: Boolean = false) {
+        saveHistoryImmediate()
+        engine.stop()
+        _state.update { it.copy(isPlaying = false, positionMs = 0L) }
+        if (stopService) {
+            context.stopService(Intent(context, PlaybackService::class.java))
+        }
+    }
+
+    fun seekTo(positionMs: Long) {
+        engine.seekTo(positionMs)
+        refreshActiveLyricIndex(positionMs)
+    }
+
+    fun seekBySeconds(deltaSeconds: Int) {
+        val target = (_state.value.positionMs + deltaSeconds * 1000L).coerceAtLeast(0L)
+        seekTo(target)
+    }
+
+    fun next() {
+        val st = _state.value
+        if (st.queue.isEmpty()) return
+        val nextIdx = if (st.shuffleEnabled && st.queue.size > 1) {
+            shuffleHistory.addLast(st.currentIndex)
+            val candidates = st.queue.indices.filter { it != st.currentIndex }
+            candidates.random()
+        } else {
+            val candidate = st.currentIndex + 1
+            if (candidate < st.queue.size) candidate
+            else if (st.loopMode == LoopMode.ALL) 0
+            else return
+        }
+        playIndex(nextIdx)
+    }
+
+    fun previous() {
+        val st = _state.value
+        if (st.queue.isEmpty()) return
+        if (st.positionMs > 4000L) {
+            seekTo(0L)
+            return
+        }
+        val prevIdx = if (st.shuffleEnabled && shuffleHistory.isNotEmpty()) {
+            shuffleHistory.removeLast()
+        } else {
+            val candidate = st.currentIndex - 1
+            if (candidate >= 0) candidate
+            else if (st.loopMode == LoopMode.ALL) st.queue.lastIndex
+            else 0
+        }
+        playIndex(prevIdx)
+    }
+
+    fun cycleLoopMode() {
+        val next = when (_state.value.loopMode) {
+            LoopMode.OFF -> LoopMode.ALL
+            LoopMode.ALL -> LoopMode.ONE
+            LoopMode.ONE -> LoopMode.OFF
+        }
+        _state.update { it.copy(loopMode = next) }
+    }
+
+    fun setLoopMode(mode: LoopMode) {
+        _state.update { it.copy(loopMode = mode) }
+    }
+
+    fun toggleShuffle() {
+        _state.update { it.copy(shuffleEnabled = !it.shuffleEnabled) }
+    }
+
+    fun setShuffleEnabled(enabled: Boolean) {
+        _state.update { it.copy(shuffleEnabled = enabled) }
+    }
+
+    fun updateFxState(newState: AudioFxState) {
+        _state.update { it.copy(fxState = newState) }
+        engine.applyFx(newState)
+        scope.launch {
+            configRepository.update { cfg -> cfg.withAudioFxState(newState) }
+        }
+    }
+
+    fun applyFxPreset(preset: AudioFxPreset) {
+        updateFxState(preset.state.copy(presetKey = preset.key))
+    }
+
+    fun resetFx() {
+        applyFxPreset(BuiltInAudioFxPresets.off)
+    }
+
+    fun startSleepTimer(minutes: Int, action: SleepTimerAction) {
+        sleepJob?.cancel()
+        if (minutes <= 0) {
+            _state.update { it.copy(sleepTimer = SleepTimerState()) }
+            return
+        }
+        val totalSec = minutes * 60
+        _state.update {
+            it.copy(sleepTimer = SleepTimerState(active = true, remainingSeconds = totalSec, action = action))
+        }
+        sleepJob = scope.launch {
+            var remaining = totalSec
+            while (remaining > 0) {
+                delay(1000L)
+                remaining--
+                _state.update {
+                    it.copy(sleepTimer = SleepTimerState(active = true, remainingSeconds = remaining, action = action))
+                }
+            }
+            _state.update { it.copy(sleepTimer = SleepTimerState()) }
+            when (action) {
+                SleepTimerAction.PAUSE -> pause()
+                SleepTimerAction.STOP -> stop(stopService = true)
+            }
+        }
+    }
+
+    fun cancelSleepTimer() {
+        sleepJob?.cancel()
+        _state.update { it.copy(sleepTimer = SleepTimerState()) }
+    }
+
+    fun saveHistoryImmediate() {
+        maybeSaveHistory(force = true)
+    }
+
+    private fun loadAndPlayIndex(index: Int, startPositionMs: Long) {
+        val work = _state.value.currentWork ?: return
+        val track = _state.value.queue.getOrNull(index) ?: return
+
+        // Offline-first resolution
+        val offlineMatch = offlineScannerRepository.findLocalAudioUri(work.id, track.relPath)
+        val sourceUri = offlineMatch?.first?.toString()
+            ?: track.localUri
+            ?: track.streamUrl
+            ?: return
+
+        val headers = buildHeadersForSource(sourceUri)
+        engine.load(
+            uriOrUrl = sourceUri,
+            headers = headers,
+            startPositionMs = startPositionMs,
+            playWhenReady = true
+        )
+        engine.applyFx(_state.value.fxState)
+        loadLyricsForCurrentTrack(offlineMatch?.second)
+        saveHistoryImmediate()
+    }
+
+    private fun loadLyricsForCurrentTrack(offlineSubOverride: Uri? = null) {
+        lyricLoadJob?.cancel()
+        val work = _state.value.currentWork ?: return
+        val track = _state.value.currentTrack ?: return
+        val targetLang = lastConfig.subtitleTranslateTarget
+
+        lyricLoadJob = scope.launch(Dispatchers.IO) {
+            val localSubUri = offlineSubOverride
+                ?: track.pairedLocalSubtitleUri?.let { Uri.parse(it) }
+                ?: track.pairedSubtitleNode?.localUri?.let { Uri.parse(it) }
+
+            val rawAndExt: Pair<String, String>? = when {
+                localSubUri != null -> {
+                    val content = readUriText(localSubUri)
+                    val ext = localSubUri.toString().substringAfterLast('.', "lrc")
+                    content?.let { it to ext }
+                }
+                track.pairedSubtitleNode?.streamUrl != null -> {
+                    val url = track.pairedSubtitleNode.streamUrl
+                    val content = runCatching { workDetailRepository.fetchRawText(url) }.getOrNull()
+                    content?.let { it to track.pairedSubtitleNode.extension }
+                }
+                else -> null
+            }
+
+            if (rawAndExt == null) {
+                _state.update { it.copy(lrcDocument = null, activeLyricIndex = -1, isTranslatingLyrics = false) }
+                return@launch
+            }
+
+            val parsed = LrcVttSrtParser.parse(rawAndExt.first, rawAndExt.second)
+            _state.update { it.copy(lrcDocument = parsed) }
+            refreshActiveLyricIndex(_state.value.positionMs)
+
+            if (targetLang != "off" && parsed.lines.isNotEmpty()) {
+                _state.update { it.copy(isTranslatingLyrics = true) }
+                val translatedDoc = runCatching {
+                    translatorClient.translateDocument(
+                        doc = parsed,
+                        targetLang = targetLang,
+                        sourceKey = "${work.id}:${track.relPath}",
+                        fromDownloadQueue = false
+                    )
+                }.getOrDefault(parsed)
+                _state.update { it.copy(lrcDocument = translatedDoc, isTranslatingLyrics = false) }
+                refreshActiveLyricIndex(_state.value.positionMs)
+            }
+        }
+    }
+
+    private fun readUriText(uri: Uri): String? {
+        return runCatching {
+            if (uri.scheme == "file" && uri.path != null) {
+                java.io.File(uri.path!!).readText()
+            } else {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }
+        }.getOrNull()
+    }
+
+    private fun refreshActiveLyricIndex(positionMs: Long) {
+        val doc = _state.value.lrcDocument ?: return
+        val idx = doc.findActiveIndex(positionMs, lastConfig.subtitleOffsetMs)
+        if (idx != _state.value.activeLyricIndex) {
+            _state.update { it.copy(activeLyricIndex = idx) }
+        }
+    }
+
+    private fun onTrackEnded() {
+        val st = _state.value
+        if (st.queue.isEmpty()) return
+        when {
+            st.loopMode == LoopMode.ONE -> playIndex(st.currentIndex, 0L)
+            st.shuffleEnabled && st.queue.size > 1 -> next()
+            st.currentIndex + 1 < st.queue.size -> playIndex(st.currentIndex + 1, 0L)
+            st.loopMode == LoopMode.ALL -> playIndex(0, 0L)
+            else -> saveHistoryImmediate()
+        }
+    }
+
+    private fun maybeSaveHistory(force: Boolean) {
+        val st = _state.value
+        val work = st.currentWork ?: return
+        val track = st.currentTrack ?: return
+        val now = System.currentTimeMillis()
+        if (!force && (now - lastHistorySaveTimeMs) < 5000L) return
+        lastHistorySaveTimeMs = now
+
+        val item = PlaybackHistoryItem(
+            workId = work.id,
+            rjCode = work.rjCode,
+            title = work.title,
+            circleName = work.circleName,
+            vas = work.vas.map { it.name },
+            mainCoverUrl = work.mainCoverUrl,
+            samCoverUrl = work.samCoverUrl,
+            hasSubtitle = work.hasSubtitle,
+            rating = work.rating,
+            lastTrackTitle = track.title,
+            lastTrackRelPath = track.relPath,
+            positionMs = st.positionMs,
+            durationMs = st.durationMs,
+            playedAt = now
+        )
+        scope.launch(Dispatchers.IO) {
+            historyRepository.saveProgress(item)
+        }
+    }
+
+    private fun buildHeadersForSource(source: String): Map<String, String> {
+        if (!source.startsWith("http", ignoreCase = true)) return emptyMap()
+        val host = HostNormalizer.normalize(lastConfig.serverUrl)
+        val headers = mutableMapOf("User-Agent" to AuthAndHostInterceptor.DESKTOP_USER_AGENT)
+        if (lastConfig.authToken.isNotBlank()) {
+            headers["Authorization"] = "Bearer ${lastConfig.authToken}"
+        }
+        if (lastConfig.serverCookie.isNotBlank()) {
+            headers["Cookie"] = lastConfig.serverCookie
+        }
+        if (HostNormalizer.isOfficial(host)) {
+            headers["Referer"] = "https://www.asmr.one/"
+            headers["Origin"] = "https://www.asmr.one"
+        }
+        return headers
+    }
+
+    private fun ensureServiceStarted() {
+        val intent = Intent(context, PlaybackService::class.java)
+        runCatching { ContextCompat.startForegroundService(context, intent) }
+    }
+}
+
+fun AppConfig.toAudioFxState(): AudioFxState = AudioFxState(
+    presetKey = fxPresetKey,
+    layeredEnabled = fxLayeredEnabled,
+    layeredDelayMs = fxLayeredDelayMs,
+    layeredDry = fxLayeredDry,
+    layeredGain = fxLayeredGain,
+    eqBassDb = fxEqBassDb,
+    eqMidDb = fxEqMidDb,
+    eqTrebleDb = fxEqTrebleDb,
+    compAmount = fxCompAmount,
+    boostDb = fxBoostDb,
+    limiterEnabled = fxLimiterEnabled,
+    spatialWidth = fxSpatialWidth,
+    pitchSemitones = fxPitchSemitones,
+    echoMode = EchoMode.fromKey(fxEchoMode),
+    echoInGain = fxEchoInGain,
+    echoOutGain = fxEchoOutGain,
+    echoDelayMs = fxEchoDelayMs,
+    echoDecay = fxEchoDecay,
+    echoTap2Ratio = fxEchoTap2Ratio,
+    speed = fxSpeed
+)
+
+fun AppConfig.withAudioFxState(fx: AudioFxState): AppConfig = copy(
+    fxPresetKey = fx.presetKey,
+    fxLayeredEnabled = fx.layeredEnabled,
+    fxLayeredDelayMs = fx.layeredDelayMs,
+    fxLayeredDry = fx.layeredDry,
+    fxLayeredGain = fx.layeredGain,
+    fxEqBassDb = fx.eqBassDb,
+    fxEqMidDb = fx.eqMidDb,
+    fxEqTrebleDb = fx.eqTrebleDb,
+    fxCompAmount = fx.compAmount,
+    fxBoostDb = fx.fxBoostDbSafe(),
+    fxLimiterEnabled = fx.limiterEnabled,
+    fxSpatialWidth = fx.spatialWidth,
+    fxPitchSemitones = fx.pitchSemitones,
+    fxEchoMode = fx.echoMode.key,
+    fxEchoInGain = fx.echoInGain,
+    fxEchoOutGain = fx.echoOutGain,
+    fxEchoDelayMs = fx.echoDelayMs,
+    fxEchoDecay = fx.echoDecay,
+    fxEchoTap2Ratio = fx.echoTap2Ratio,
+    fxSpeed = fx.speed
+)
+
+private fun AudioFxState.fxBoostDbSafe(): Float = boostDb.coerceIn(0f, 25f)

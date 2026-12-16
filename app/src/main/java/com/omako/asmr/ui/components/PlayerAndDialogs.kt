@@ -1,0 +1,857 @@
+package com.omako.asmr.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Backspace
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TriStateCheckbox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil3.compose.AsyncImage
+import com.omako.asmr.core.theme.LocalOmakoPalette
+import com.omako.asmr.data.repository.WorkDetailRepository
+import com.omako.asmr.domain.model.AudioFxPreset
+import com.omako.asmr.domain.model.AudioFxState
+import com.omako.asmr.domain.model.BuiltInAudioFxPresets
+import com.omako.asmr.domain.model.EchoMode
+import com.omako.asmr.domain.model.PlaylistItem
+import com.omako.asmr.domain.model.TrackNodeType
+import com.omako.asmr.domain.model.WorkItem
+import com.omako.asmr.domain.model.WorkTrackNode
+import com.omako.asmr.player.PlayerUiState
+import kotlin.math.roundToInt
+
+@Composable
+fun MiniPlayerBar(
+    playerState: PlayerUiState,
+    blurCovers: Boolean,
+    onTogglePlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onOpenFx: () -> Unit,
+    onOpenFullPlayer: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val work = playerState.currentWork ?: return
+    val track = playerState.currentTrack ?: return
+    val palette = LocalOmakoPalette.current
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(palette.bgSidebar)
+            .clickable(onClick = onOpenFullPlayer)
+    ) {
+        val progress = if (playerState.durationMs > 0L) {
+            (playerState.positionMs.toFloat() / playerState.durationMs.toFloat()).coerceIn(0f, 1f)
+        } else 0f
+
+        LinearProgressIndicator(
+            progress = { progress },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.dp),
+            color = palette.accent,
+            trackColor = palette.border
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AsyncImage(
+                model = work.samCoverUrl.ifBlank { work.mainCoverUrl },
+                contentDescription = work.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(palette.bgElevated)
+                    .then(if (blurCovers) Modifier.blur(12.dp) else Modifier)
+            )
+
+            Spacer(modifier = Modifier.width(10.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = track.title,
+                    color = palette.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = work.title,
+                    color = palette.textSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            IconButton(onClick = onOpenFx) {
+                Icon(
+                    imageVector = Icons.Default.GraphicEq,
+                    contentDescription = "Audio FX",
+                    tint = if (playerState.fxState.presetKey != "off") palette.accent else palette.textSecondary
+                )
+            }
+            IconButton(onClick = onTogglePlayPause) {
+                Icon(
+                    imageVector = if (playerState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    contentDescription = if (playerState.isPlaying) "Pause" else "Play",
+                    tint = palette.textPrimary
+                )
+            }
+            IconButton(onClick = onNext) {
+                Icon(
+                    imageVector = Icons.Default.SkipNext,
+                    contentDescription = "Next",
+                    tint = palette.textPrimary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ZoomableImageDialog(
+    imageModel: Any,
+    title: String,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalOmakoPalette.current
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xF0050609))
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val nextScale = (scale * zoom).coerceIn(0.5f, 5.0f)
+                        scale = nextScale
+                        offset = if (nextScale <= 1f) Offset.Zero else offset + pan
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            if (scale > 1.2f) {
+                                scale = 1f
+                                offset = Offset.Zero
+                            } else {
+                                scale = 2f
+                            }
+                        }
+                    )
+                }
+        ) {
+            AsyncImage(
+                model = imageModel,
+                contentDescription = title,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(
+                        scaleX = scale,
+                        scaleY = scale,
+                        translationX = offset.x,
+                        translationY = offset.y
+                    )
+            )
+
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .background(Color(0xAA050609))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    color = palette.textPrimary,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = {
+                    scale = 1f
+                    offset = Offset.Zero
+                }) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Reset", tint = palette.accent)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Reset", color = palette.accent)
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textPrimary)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TextPreviewDialog(
+    title: String,
+    content: String,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalOmakoPalette.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.bgElevated,
+        title = {
+            Text(title, color = palette.textPrimary, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        },
+        text = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = content.ifBlank { "(Empty file)" },
+                    color = palette.textSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = palette.accent)
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DownloadSelectSheet(
+    work: WorkItem,
+    tree: List<WorkTrackNode>,
+    savedRelPaths: Set<String>,
+    onDismiss: () -> Unit,
+    onConfirmDownload: (List<WorkTrackNode>) -> Unit
+) {
+    val palette = LocalOmakoPalette.current
+    val allDownloadable = remember(tree) { WorkDetailRepository.flattenDownloadable(tree) }
+    val selectedIds = remember(tree) {
+        mutableStateMapOf<String, Boolean>().apply {
+            allDownloadable.forEach { node ->
+                val isAlreadySaved = savedRelPaths.contains(node.relPath)
+                put(node.id, !isAlreadySaved)
+            }
+        }
+    }
+
+    fun folderLeaves(folder: WorkTrackNode): List<WorkTrackNode> =
+        WorkDetailRepository.flattenDownloadable(folder.children)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = palette.bgSurface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            Text(
+                text = "Select Files to Download",
+                color = palette.textPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "${work.rjCode} • Audio & Bonus Images (${allDownloadable.size} files)",
+                color = palette.textSecondary,
+                fontSize = 12.sp
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { allDownloadable.forEach { selectedIds[it.id] = true } }) {
+                    Text("Select All", color = palette.accent)
+                }
+                TextButton(onClick = { allDownloadable.forEach { selectedIds[it.id] = false } }) {
+                    Text("Clear", color = palette.textSecondary)
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+            ) {
+                fun flattenForDisplay(nodes: List<WorkTrackNode>, depth: Int): List<Pair<WorkTrackNode, Int>> {
+                    val res = mutableListOf<Pair<WorkTrackNode, Int>>()
+                    for (n in nodes) {
+                        if (n.type == TrackNodeType.FOLDER) {
+                            if (folderLeaves(n).isNotEmpty()) {
+                                res.add(n to depth)
+                                res.addAll(flattenForDisplay(n.children, depth + 1))
+                            }
+                        } else if (n.type == TrackNodeType.AUDIO || n.type == TrackNodeType.IMAGE) {
+                            res.add(n to depth)
+                        }
+                    }
+                    return res
+                }
+
+                val rows = flattenForDisplay(tree, 0)
+                items(rows, key = { it.first.id }) { (node, depth) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = (depth * 16).dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (node.type == TrackNodeType.FOLDER) {
+                            val leaves = folderLeaves(node)
+                            val checkedCount = leaves.count { selectedIds[it.id] == true }
+                            val tri = when {
+                                checkedCount == 0 -> ToggleableState.Off
+                                checkedCount == leaves.size -> ToggleableState.On
+                                else -> ToggleableState.Indeterminate
+                            }
+                            TriStateCheckbox(
+                                state = tri,
+                                onClick = {
+                                    val target = tri != ToggleableState.On
+                                    leaves.forEach { selectedIds[it.id] = target }
+                                },
+                                colors = CheckboxDefaults.colors(checkedColor = palette.accent)
+                            )
+                            Text(
+                                text = node.title,
+                                color = palette.accentDuo,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else {
+                            val isSaved = savedRelPaths.contains(node.relPath)
+                            Checkbox(
+                                checked = selectedIds[node.id] == true,
+                                onCheckedChange = { checked -> selectedIds[node.id] = checked },
+                                colors = CheckboxDefaults.colors(checkedColor = palette.accent)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = node.title,
+                                    color = palette.textPrimary,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (isSaved) {
+                                    Text("Already saved", color = palette.success, fontSize = 10.sp)
+                                }
+                            }
+                            PillBadge(text = node.formatBadge, bg = palette.bgElevated, fg = palette.textSecondary)
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            val selectedList = allDownloadable.filter { selectedIds[it.id] == true }
+            Button(
+                onClick = { onConfirmDownload(selectedList) },
+                enabled = selectedList.isNotEmpty(),
+                colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.bgMain),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Download Selected (${selectedList.size})", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AudioFxSheet(
+    fxState: AudioFxState,
+    customPresets: List<AudioFxPreset>,
+    onUpdateFx: (AudioFxState) -> Unit,
+    onApplyPreset: (AudioFxPreset) -> Unit,
+    onSaveCustomPreset: (String) -> Unit,
+    onDeleteCustomPreset: (String) -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalOmakoPalette.current
+    var showSaveDialog by remember { mutableStateOf(false) }
+    var presetNameInput by remember { mutableStateOf("") }
+
+    if (showSaveDialog) {
+        AlertDialog(
+            onDismissRequest = { showSaveDialog = false },
+            containerColor = palette.bgElevated,
+            title = { Text("Save Custom FX Preset", color = palette.textPrimary) },
+            text = {
+                OutlinedTextField(
+                    value = presetNameInput,
+                    onValueChange = { presetNameInput = it },
+                    label = { Text("Preset Name") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (presetNameInput.isNotBlank()) {
+                        onSaveCustomPreset(presetNameInput)
+                        presetNameInput = ""
+                        showSaveDialog = false
+                    }
+                }) { Text("Save", color = palette.accent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSaveDialog = false }) { Text("Cancel", color = palette.textSecondary) }
+            }
+        )
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = palette.bgSurface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 620.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("ASMR Audio FX (libmpv)", color = palette.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Row {
+                    TextButton(onClick = { showSaveDialog = true }) { Text("Save Preset", color = palette.accent) }
+                    TextButton(onClick = onReset) { Text("Reset", color = palette.danger) }
+                }
+            }
+
+            // Preset chips
+            Text("Presets", color = palette.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            val allPresets = BuiltInAudioFxPresets.all + customPresets
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                allPresets.chunked(3).forEach { rowItems ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        rowItems.forEach { preset ->
+                            val active = fxState.presetKey == preset.key
+                            Surface(
+                                color = if (active) palette.accentDim else palette.bgElevated,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .border(1.dp, if (active) palette.accent else palette.border, RoundedCornerShape(8.dp))
+                                    .clickable { onApplyPreset(preset) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = preset.displayName,
+                                        color = if (active) palette.accent else palette.textPrimary,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (!preset.isBuiltIn) {
+                                        Icon(
+                                            Icons.Default.Close,
+                                            contentDescription = "Delete preset",
+                                            tint = palette.danger,
+                                            modifier = Modifier
+                                                .size(14.dp)
+                                                .clickable { onDeleteCustomPreset(preset.key) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = palette.border)
+
+            // Layered ASMR
+            FxSwitchRow("Layered ASMR", fxState.layeredEnabled) {
+                onUpdateFx(fxState.copy(presetKey = "custom", layeredEnabled = it))
+            }
+            if (fxState.layeredEnabled) {
+                FxSliderRow("Layer Delay", "${fxState.layeredDelayMs} ms", fxState.layeredDelayMs.toFloat(), 5f..350f) {
+                    onUpdateFx(fxState.copy(presetKey = "custom", layeredDelayMs = it.roundToInt()))
+                }
+                FxSliderRow("Dry Level", "%.2f".format(fxState.layeredDry), fxState.layeredDry, 0.50f..1.00f) {
+                    onUpdateFx(fxState.copy(presetKey = "custom", layeredDry = it))
+                }
+                FxSliderRow("Layer Gain", "%.2f".format(fxState.layeredGain), fxState.layeredGain, 0.10f..1.00f) {
+                    onUpdateFx(fxState.copy(presetKey = "custom", layeredGain = it))
+                }
+            }
+
+            // 3-Band EQ
+            FxSliderRow("Bass (140 Hz)", "%+.1f dB".format(fxState.eqBassDb), fxState.eqBassDb, -6f..8f) {
+                onUpdateFx(fxState.copy(presetKey = "custom", eqBassDb = (it * 2f).roundToInt() / 2f))
+            }
+            FxSliderRow("Whisper / Mid (2.4 kHz)", "%+.1f dB".format(fxState.eqMidDb), fxState.eqMidDb, -6f..8f) {
+                onUpdateFx(fxState.copy(presetKey = "custom", eqMidDb = (it * 2f).roundToInt() / 2f))
+            }
+            FxSliderRow("Treble / De-Ess (7.5 kHz)", "%+.1f dB".format(fxState.eqTrebleDb), fxState.eqTrebleDb, -8f..6f) {
+                onUpdateFx(fxState.copy(presetKey = "custom", eqTrebleDb = (it * 2f).roundToInt() / 2f))
+            }
+
+            // Compressor & Boost & Limiter
+            FxSliderRow("Whisper Compressor", "${(fxState.compAmount * 100).roundToInt()}%", fxState.compAmount, 0f..1f) {
+                onUpdateFx(fxState.copy(presetKey = "custom", compAmount = it))
+            }
+            FxSliderRow("Volume Boost", "+%.1f dB".format(fxState.boostDb), fxState.boostDb, 0f..25f) {
+                onUpdateFx(fxState.copy(presetKey = "custom", boostDb = (it * 2f).roundToInt() / 2f))
+            }
+            FxSwitchRow("Night Limiter (Anti-Kaget)", fxState.limiterEnabled) {
+                onUpdateFx(fxState.copy(presetKey = "custom", limiterEnabled = it))
+            }
+
+            // Spatial, Pitch, Speed
+            FxSliderRow("3D Binaural Width", "%.2fx".format(fxState.spatialWidth), fxState.spatialWidth, 0.50f..2.00f) {
+                onUpdateFx(fxState.copy(presetKey = "custom", spatialWidth = it))
+            }
+            FxSliderRow("Pitch + Formant", "%+.1f st".format(fxState.pitchSemitones), fxState.pitchSemitones, -4f..4f) {
+                onUpdateFx(fxState.copy(presetKey = "custom", pitchSemitones = (it * 2f).roundToInt() / 2f))
+            }
+            FxSliderRow("Playback Speed", "%.2fx".format(fxState.speed), fxState.speed, 0.75f..1.35f) {
+                onUpdateFx(fxState.copy(presetKey = "custom", speed = (it * 20f).roundToInt() / 20f))
+            }
+
+            // Echo Mode
+            Text("Echo / Reverb", color = palette.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                EchoMode.entries.forEach { mode ->
+                    val selected = fxState.echoMode == mode
+                    Surface(
+                        color = if (selected) palette.accentDim else palette.bgElevated,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .border(1.dp, if (selected) palette.accent else palette.border, RoundedCornerShape(8.dp))
+                            .clickable { onUpdateFx(fxState.copy(presetKey = "custom", echoMode = mode)) }
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
+                            Text(mode.label, color = if (selected) palette.accent else palette.textPrimary, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+            if (fxState.echoMode == EchoMode.CUSTOM) {
+                FxSliderRow("Echo Delay", "${fxState.echoDelayMs} ms", fxState.echoDelayMs.toFloat(), 20f..400f) {
+                    onUpdateFx(fxState.copy(presetKey = "custom", echoDelayMs = it.roundToInt()))
+                }
+                FxSliderRow("Echo Decay", "%.2f".format(fxState.echoDecay), fxState.echoDecay, 0.05f..0.80f) {
+                    onUpdateFx(fxState.copy(presetKey = "custom", echoDecay = it))
+                }
+                FxSliderRow("In Gain", "%.2f".format(fxState.echoInGain), fxState.echoInGain, 0.50f..1.00f) {
+                    onUpdateFx(fxState.copy(presetKey = "custom", echoInGain = it))
+                }
+                FxSliderRow("Out Gain", "%.2f".format(fxState.echoOutGain), fxState.echoOutGain, 0.50f..1.00f) {
+                    onUpdateFx(fxState.copy(presetKey = "custom", echoOutGain = it))
+                }
+                FxSliderRow("Tap2 Ratio", "%.2f".format(fxState.echoTap2Ratio), fxState.echoTap2Ratio, 0.00f..1.00f) {
+                    onUpdateFx(fxState.copy(presetKey = "custom", echoTap2Ratio = it))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FxSwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val palette = LocalOmakoPalette.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = palette.textPrimary, fontSize = 13.sp)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(checkedThumbColor = palette.bgMain, checkedTrackColor = palette.accent)
+        )
+    }
+}
+
+@Composable
+private fun FxSliderRow(
+    label: String,
+    valueLabel: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit
+) {
+    val palette = LocalOmakoPalette.current
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, color = palette.textSecondary, fontSize = 12.sp)
+            Text(valueLabel, color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = range,
+            colors = SliderDefaults.colors(
+                thumbColor = palette.accent,
+                activeTrackColor = palette.accent,
+                inactiveTrackColor = palette.border
+            )
+        )
+    }
+}
+
+@Composable
+fun AddToPlaylistDialog(
+    playlists: List<PlaylistItem>,
+    onDismiss: () -> Unit,
+    onSelectPlaylist: (PlaylistItem) -> Unit
+) {
+    val palette = LocalOmakoPalette.current
+    var selected by remember { mutableStateOf(playlists.firstOrNull()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.bgElevated,
+        title = { Text("Add to Playlist", color = palette.textPrimary) },
+        text = {
+            if (playlists.isEmpty()) {
+                Text("No playlists loaded. Sign in in Settings and open Playlists first.", color = palette.textSecondary)
+            } else {
+                LazyColumn(modifier = Modifier.heightIn(max = 300.dp)) {
+                    items(playlists, key = { it.id }) { pl ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selected = pl }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = selected?.id == pl.id,
+                                onClick = { selected = pl },
+                                colors = RadioButtonDefaults.colors(selectedColor = palette.accent)
+                            )
+                            Text(pl.displayName, color = palette.textPrimary, fontSize = 14.sp)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (selected != null) {
+                TextButton(onClick = { onSelectPlaylist(selected!!) }) {
+                    Text("Add", color = palette.accent)
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = palette.textSecondary) }
+        }
+    )
+}
+
+@Composable
+fun PinLockOverlay(
+    onVerifyPin: suspend (String) -> Boolean,
+    onUnlocked: () -> Unit
+) {
+    val palette = LocalOmakoPalette.current
+    var pin by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(pin) {
+        if (pin.length == 4) {
+            val ok = onVerifyPin(pin)
+            if (ok) {
+                pin = ""
+                errorMsg = null
+                onUnlocked()
+            } else {
+                errorMsg = "Incorrect PIN"
+                pin = ""
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.bgMain),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+            modifier = Modifier.padding(24.dp)
+        ) {
+            Icon(Icons.Default.Lock, contentDescription = null, tint = palette.accent, modifier = Modifier.size(40.dp))
+            Text("OMAKO ASMR Locked", color = palette.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                repeat(4) { idx ->
+                    val filled = idx < pin.length
+                    Box(
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(if (filled) palette.accent else palette.bgElevated)
+                            .border(1.dp, palette.border, CircleShape)
+                    )
+                }
+            }
+
+            errorMsg?.let {
+                Text(it, color = palette.danger, fontSize = 13.sp)
+            }
+
+            val rows = listOf(
+                listOf("1", "2", "3"),
+                listOf("4", "5", "6"),
+                listOf("7", "8", "9"),
+                listOf("", "0", "DEL")
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                rows.forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        row.forEach { key ->
+                            if (key.isEmpty()) {
+                                Spacer(modifier = Modifier.size(68.dp))
+                            } else {
+                                Surface(
+                                    color = palette.bgSurface,
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .size(68.dp)
+                                        .border(1.dp, palette.border, CircleShape)
+                                        .clickable {
+                                            errorMsg = null
+                                            if (key == "DEL") {
+                                                if (pin.isNotEmpty()) pin = pin.dropLast(1)
+                                            } else if (pin.length < 4) {
+                                                pin += key
+                                            }
+                                        }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        if (key == "DEL") {
+                                            Icon(Icons.Default.Backspace, contentDescription = "Delete", tint = palette.textSecondary)
+                                        } else {
+                                            Text(key, color = palette.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
