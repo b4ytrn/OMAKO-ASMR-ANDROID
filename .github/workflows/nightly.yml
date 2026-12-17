@@ -44,6 +44,12 @@ jobs:
           gradle-version: "8.10.2"
           validate-wrappers: false
 
+      - name: Cache debug keystore for consistent debug APK signing
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: omako-debug-keystore-v1
+
       - name: Run Unit Tests & Lint
         run: gradle testDebugUnitTest lintDebug
 
