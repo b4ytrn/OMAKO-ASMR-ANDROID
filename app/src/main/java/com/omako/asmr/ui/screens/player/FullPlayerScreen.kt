@@ -33,7 +33,6 @@ import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Replay10
@@ -214,12 +213,6 @@ fun FullPlayerScreen(
                     text = { Text("Lyrics", fontSize = 12.sp) },
                     icon = { Icon(Icons.Default.Lyrics, contentDescription = null, modifier = Modifier.size(16.dp)) }
                 )
-                Tab(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    text = { Text("Queue (${playerState.queue.size})", fontSize = 12.sp) },
-                    icon = { Icon(Icons.Default.QueueMusic, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                )
             }
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -228,28 +221,28 @@ fun FullPlayerScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 24.dp, vertical = 16.dp),
+                                .padding(horizontal = 24.dp, vertical = 12.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
                             AsyncImage(
                                 model = work?.mainCoverUrl ?: work?.samCoverUrl,
                                 contentDescription = work?.title,
-                                contentScale = ContentScale.Crop,
+                                contentScale = ContentScale.Fit,
                                 modifier = Modifier
-                                    .size(260.dp)
+                                    .size(236.dp)
                                     .clip(RoundedCornerShape(18.dp))
                                     .background(palette.bgSurface)
                                     .border(1.dp, palette.border, RoundedCornerShape(18.dp))
                                     .then(if (config.blurCovers) Modifier.blur(24.dp) else Modifier)
                             )
 
-                            Spacer(Modifier.height(20.dp))
+                            Spacer(Modifier.height(16.dp))
 
                             Text(
                                 text = track?.title ?: "No track loaded",
                                 color = palette.textPrimary,
-                                fontSize = 17.sp,
+                                fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center,
                                 maxLines = 2,
@@ -259,22 +252,54 @@ fun FullPlayerScreen(
                             Text(
                                 text = work?.circleName ?: "",
                                 color = palette.textSecondary,
-                                fontSize = 13.sp,
+                                fontSize = 12.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
 
-                            if (!playerState.activeLyricText.isNullOrBlank()) {
-                                Spacer(Modifier.height(12.dp))
-                                Text(
-                                    text = playerState.activeLyricText!!,
-                                    color = palette.subtitle,
-                                    fontSize = 13.sp,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.clickable { selectedTab = 1 }
-                                )
+                            val activeLine = playerState.lrcDocument?.lines?.getOrNull(playerState.activeLyricIndex)
+                            if (activeLine != null) {
+                                Spacer(Modifier.height(14.dp))
+                                Surface(
+                                    color = palette.bgSurface.copy(alpha = 0.88f),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(1.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                        .clickable { selectedTab = 1 }
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        if (config.lyricsMode != "translated") {
+                                            Text(
+                                                text = activeLine.text,
+                                                color = palette.textPrimary,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                lineHeight = 21.sp,
+                                                textAlign = TextAlign.Center,
+                                                maxLines = 3,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        val trans = activeLine.translatedText
+                                        if (config.lyricsMode != "original" && !trans.isNullOrBlank() && trans != activeLine.text) {
+                                            Text(
+                                                text = trans,
+                                                color = palette.accent,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                lineHeight = 20.sp,
+                                                textAlign = TextAlign.Center,
+                                                maxLines = 3,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -411,44 +436,6 @@ fun FullPlayerScreen(
                                             }
                                         }
                                     }
-                                }
-                            }
-                        }
-                    }
-
-                    2 -> {
-                        LazyColumn(
-                            contentPadding = PaddingValues(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            itemsIndexed(playerState.queue) { idx, qTrack ->
-                                val isCurrent = idx == playerState.currentIndex
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (isCurrent) palette.accentDim else palette.bgSurface)
-                                        .border(1.dp, if (isCurrent) palette.accent else palette.border, RoundedCornerShape(8.dp))
-                                        .clickable { playbackController.playIndex(idx) }
-                                        .padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "${idx + 1}.",
-                                        color = if (isCurrent) palette.accent else palette.textMuted,
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.width(28.dp)
-                                    )
-                                    Text(
-                                        text = qTrack.title,
-                                        color = if (isCurrent) palette.accent else palette.textPrimary,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
                                 }
                             }
                         }
