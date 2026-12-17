@@ -133,13 +133,13 @@ fun WorkCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(1.33f)
+                    .aspectRatio(4f / 3f)
                     .background(palette.bgElevated)
             ) {
                 AsyncImage(
-                    model = work.samCoverUrl.ifBlank { work.mainCoverUrl },
+                    model = work.mainCoverUrl.ifBlank { work.samCoverUrl },
                     contentDescription = displayTitle,
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
                         .then(if (blurCovers) Modifier.blur(18.dp) else Modifier)
@@ -270,15 +270,15 @@ fun WorkCard(
         ) {
             Box(
                 modifier = Modifier
-                    .width(108.dp)
-                    .height(82.dp)
+                    .width(112.dp)
+                    .height(84.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(palette.bgElevated)
             ) {
                 AsyncImage(
-                    model = work.samCoverUrl.ifBlank { work.mainCoverUrl },
+                    model = work.mainCoverUrl.ifBlank { work.samCoverUrl },
                     contentDescription = displayTitle,
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
                         .then(if (blurCovers) Modifier.blur(16.dp) else Modifier)

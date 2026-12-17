@@ -233,11 +233,12 @@ fun HistoryScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         AsyncImage(
-                            model = item.samCoverUrl.ifBlank { item.mainCoverUrl },
+                            model = item.mainCoverUrl.ifBlank { item.samCoverUrl },
                             contentDescription = titleToShow,
-                            contentScale = ContentScale.Crop,
+                            contentScale = ContentScale.Fit,
                             modifier = Modifier
-                                .size(72.dp)
+                                .width(96.dp)
+                                .height(72.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(palette.bgElevated)
                                 .then(if (config.blurCovers) Modifier.blur(14.dp) else Modifier)

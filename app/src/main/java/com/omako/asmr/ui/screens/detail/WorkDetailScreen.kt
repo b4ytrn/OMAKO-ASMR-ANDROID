@@ -544,7 +544,7 @@ fun WorkDetailScreen(
                                     AsyncImage(
                                         model = work.mainCoverUrl.ifBlank { work.samCoverUrl },
                                         contentDescription = displayTitle,
-                                        contentScale = ContentScale.Crop,
+                                        contentScale = ContentScale.Fit,
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .then(if (config.blurCovers) Modifier.blur(20.dp) else Modifier)
