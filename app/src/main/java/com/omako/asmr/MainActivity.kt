@@ -8,6 +8,19 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -135,7 +148,11 @@ class MainActivity : ComponentActivity() {
                         appUpdateManager = appUpdateManager
                     )
 
-                    if (isLocked) {
+                    AnimatedVisibility(
+                        visible = isLocked,
+                        enter = fadeIn(tween(200)) + scaleIn(initialScale = 1.03f, animationSpec = tween(220)),
+                        exit = fadeOut(tween(180))
+                    ) {
                         PinLockOverlay(
                             onVerifyPin = { pin -> appLockManager.unlock(pin) },
                             onUnlocked = {}
@@ -222,7 +239,17 @@ private fun OmakoRootContent(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                if (playerState.currentTrack != null && !showFullPlayer) {
+                AnimatedVisibility(
+                    visible = playerState.currentTrack != null && !showFullPlayer,
+                    enter = slideInVertically(
+                        initialOffsetY = { it },
+                        animationSpec = tween(240, easing = FastOutSlowInEasing)
+                    ) + expandVertically(animationSpec = tween(240)) + fadeIn(tween(180)),
+                    exit = slideOutVertically(
+                        targetOffsetY = { it },
+                        animationSpec = tween(200, easing = FastOutSlowInEasing)
+                    ) + shrinkVertically(animationSpec = tween(200)) + fadeOut(tween(160))
+                ) {
                     MiniPlayerBar(
                         playerState = playerState,
                         blurCovers = config.blurCovers,
@@ -230,22 +257,34 @@ private fun OmakoRootContent(
                         onNext = { playbackController.next() },
                         onPrevious = { playbackController.previous() },
                         onOpenFx = { showFxSheet = true },
-                        onOpenFullPlayer = { showFullPlayer = true }
+                        onOpenFullPlayer = { showFullPlayer = true },
+                        onDismiss = { playbackController.dismissPlayer() }
                     )
                 }
 
-                if (showBottomBar) {
-                    if (batchProgress.activeCount > 0) {
-                        LinearProgressIndicator(
-                            progress = { (batchProgress.percent / 100f).coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth().height(2.dp),
-                            color = palette.accent,
-                            trackColor = palette.border
-                        )
-                    }
-                    NavigationBar(
-                        containerColor = palette.bgSidebar,
-                        contentColor = palette.textPrimary
+                AnimatedVisibility(
+                    visible = showBottomBar,
+                    enter = slideInVertically(
+                        initialOffsetY = { it },
+                        animationSpec = tween(220, easing = FastOutSlowInEasing)
+                    ) + expandVertically(animationSpec = tween(220)) + fadeIn(tween(180)),
+                    exit = slideOutVertically(
+                        targetOffsetY = { it },
+                        animationSpec = tween(200, easing = FastOutSlowInEasing)
+                    ) + shrinkVertically(animationSpec = tween(200)) + fadeOut(tween(150))
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (batchProgress.activeCount > 0) {
+                            LinearProgressIndicator(
+                                progress = { (batchProgress.percent / 100f).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().height(2.dp),
+                                color = palette.accent,
+                                trackColor = palette.border
+                            )
+                        }
+                        NavigationBar(
+                            containerColor = palette.bgSidebar,
+                            contentColor = palette.textPrimary
                     ) {
                         tabs.forEach { tab ->
                             val selected = currentRoute == tab.route
@@ -286,6 +325,7 @@ private fun OmakoRootContent(
                             )
                         }
                     }
+                    }
                 }
             }
         }
@@ -295,9 +335,74 @@ private fun OmakoRootContent(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            val tabIndexMap = remember {
+                tabs.mapIndexed { index, tab -> tab.route to index }.toMap()
+            }
             NavHost(
                 navController = navController,
-                startDestination = BottomTab.Catalog.route
+                startDestination = BottomTab.Catalog.route,
+                enterTransition = {
+                    val fromIdx = tabIndexMap[initialState.destination.route]
+                    val toIdx = tabIndexMap[targetState.destination.route]
+                    if (fromIdx != null && toIdx != null) {
+                        val dir = if (toIdx >= fromIdx) 1 else -1
+                        slideInHorizontally(
+                            initialOffsetX = { dir * (it / 16) },
+                            animationSpec = tween(220, easing = FastOutSlowInEasing)
+                        ) + fadeIn(tween(200))
+                    } else {
+                        slideInHorizontally(
+                            initialOffsetX = { (it * 0.25f).toInt() },
+                            animationSpec = tween(300, easing = FastOutSlowInEasing)
+                        ) + scaleIn(
+                            initialScale = 0.97f,
+                            animationSpec = tween(300, easing = FastOutSlowInEasing)
+                        ) + fadeIn(tween(240))
+                    }
+                },
+                exitTransition = {
+                    val fromIdx = tabIndexMap[initialState.destination.route]
+                    val toIdx = tabIndexMap[targetState.destination.route]
+                    if (fromIdx != null && toIdx != null) {
+                        val dir = if (toIdx >= fromIdx) -1 else 1
+                        slideOutHorizontally(
+                            targetOffsetX = { dir * (it / 16) },
+                            animationSpec = tween(200, easing = FastOutSlowInEasing)
+                        ) + fadeOut(tween(180))
+                    } else {
+                        slideOutHorizontally(
+                            targetOffsetX = { -(it * 0.08f).toInt() },
+                            animationSpec = tween(280, easing = FastOutSlowInEasing)
+                        ) + fadeOut(tween(200))
+                    }
+                },
+                popEnterTransition = {
+                    val fromIdx = tabIndexMap[initialState.destination.route]
+                    val toIdx = tabIndexMap[targetState.destination.route]
+                    if (fromIdx != null && toIdx != null) {
+                        fadeIn(tween(200))
+                    } else {
+                        slideInHorizontally(
+                            initialOffsetX = { -(it * 0.08f).toInt() },
+                            animationSpec = tween(280, easing = FastOutSlowInEasing)
+                        ) + fadeIn(tween(220))
+                    }
+                },
+                popExitTransition = {
+                    val fromIdx = tabIndexMap[initialState.destination.route]
+                    val toIdx = tabIndexMap[targetState.destination.route]
+                    if (fromIdx != null && toIdx != null) {
+                        fadeOut(tween(180))
+                    } else {
+                        slideOutHorizontally(
+                            targetOffsetX = { (it * 0.25f).toInt() },
+                            animationSpec = tween(260, easing = FastOutSlowInEasing)
+                        ) + scaleOut(
+                            targetScale = 0.97f,
+                            animationSpec = tween(260, easing = FastOutSlowInEasing)
+                        ) + fadeOut(tween(200))
+                    }
+                }
             ) {
                 composable(BottomTab.Catalog.route) {
                     CatalogScreen(
@@ -373,7 +478,17 @@ private fun OmakoRootContent(
                 }
             }
 
-            if (showFullPlayer) {
+            AnimatedVisibility(
+                visible = showFullPlayer,
+                enter = slideInVertically(
+                    initialOffsetY = { it },
+                    animationSpec = tween(320, easing = FastOutSlowInEasing)
+                ) + fadeIn(tween(220)),
+                exit = slideOutVertically(
+                    targetOffsetY = { it },
+                    animationSpec = tween(260, easing = FastOutSlowInEasing)
+                ) + fadeOut(tween(200))
+            ) {
                 FullPlayerScreen(
                     playbackController = playbackController,
                     configRepository = configRepository,

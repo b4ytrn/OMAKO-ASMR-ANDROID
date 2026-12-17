@@ -247,6 +247,21 @@ class PlaybackController @Inject constructor(
         }
     }
 
+    fun dismissPlayer() {
+        stop(stopService = true)
+        _state.update {
+            it.copy(
+                currentWork = null,
+                queue = emptyList(),
+                currentIndex = -1,
+                lrcDocument = null,
+                activeLyricIndex = -1,
+                isTranslatingLyrics = false,
+                errorMessage = null
+            )
+        }
+    }
+
     suspend fun setFloatingLyricsEnabled(enabled: Boolean) {
         configRepository.update { it.copy(floatingLyricsEnabled = enabled) }
         syncFloatingLyricsOverlay(enabled)

@@ -2,18 +2,29 @@ package com.omako.asmr.ui.screens.player
 
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -85,6 +96,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -127,6 +139,37 @@ fun FullPlayerScreen(
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Cover+Controls, 1 = Lyrics
     var showSleepDialog by remember { mutableStateOf(false) }
     var pendingOverlayEnable by remember { mutableStateOf(false) }
+    var dismissDragY by remember { mutableFloatStateOf(0f) }
+    var isDismissDragging by remember { mutableStateOf(false) }
+    val animatedDismissY by animateFloatAsState(
+        targetValue = if (isDismissDragging) dismissDragY.coerceAtLeast(0f) else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "fullPlayerDismissY"
+    )
+    val swipeDownToCloseModifier = Modifier.pointerInput(onClose) {
+        detectVerticalDragGestures(
+            onDragStart = {
+                dismissDragY = 0f
+                isDismissDragging = true
+            },
+            onVerticalDrag = { change, dragAmount ->
+                if (dragAmount > 0f || dismissDragY > 0f) {
+                    change.consume()
+                    dismissDragY = (dismissDragY + dragAmount).coerceAtLeast(0f)
+                }
+            },
+            onDragEnd = {
+                val shouldClose = dismissDragY > 180f
+                isDismissDragging = false
+                dismissDragY = 0f
+                if (shouldClose) onClose()
+            },
+            onDragCancel = {
+                isDismissDragging = false
+                dismissDragY = 0f
+            }
+        )
+    }
 
     BackHandler(enabled = true) {
         onClose()
@@ -180,6 +223,7 @@ fun FullPlayerScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer { translationY = animatedDismissY }
             .background(palette.bgMain)
     ) {
         // Blurred ambient cover backdrop
@@ -205,13 +249,27 @@ fun FullPlayerScreen(
         )
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top bar
-            Row(
+            // Drag handle + Top bar (swipe down to close)
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .then(swipeDownToCloseModifier),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(palette.textMuted.copy(alpha = 0.55f))
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                 IconButton(onClick = onClose) {
                     Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textPrimary)
                 }
@@ -245,6 +303,7 @@ fun FullPlayerScreen(
                     )
                 }
             }
+            }
 
             if (playerState.sleepTimer.active) {
                 val rem = playerState.sleepTimer.remainingSeconds
@@ -271,12 +330,29 @@ fun FullPlayerScreen(
                 )
             }
 
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                when (selectedTab) {
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = {
+                    val forward = targetState > initialState
+                    val slideIn = slideInHorizontally(
+                        initialOffsetX = { if (forward) it / 4 else -it / 4 },
+                        animationSpec = tween(240, easing = FastOutSlowInEasing)
+                    ) + fadeIn(tween(200))
+                    val slideOut = slideOutHorizontally(
+                        targetOffsetX = { if (forward) -it / 5 else it / 5 },
+                        animationSpec = tween(200, easing = FastOutSlowInEasing)
+                    ) + fadeOut(tween(160))
+                    slideIn togetherWith slideOut
+                },
+                label = "playerTabSwitch",
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) { tab ->
+                when (tab) {
                     0 -> {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .then(swipeDownToCloseModifier)
                                 .padding(horizontal = 24.dp, vertical = 12.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center

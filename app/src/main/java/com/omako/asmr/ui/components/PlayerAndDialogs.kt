@@ -1,5 +1,8 @@
 package com.omako.asmr.ui.components
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -116,6 +119,7 @@ fun MiniPlayerBar(
     onPrevious: () -> Unit = {},
     onOpenFx: () -> Unit,
     onOpenFullPlayer: () -> Unit,
+    onDismiss: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val work = playerState.currentWork ?: return
@@ -123,20 +127,30 @@ fun MiniPlayerBar(
     val palette = LocalOmakoPalette.current
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
+    var isDragging by remember { mutableStateOf(false) }
+    val animatedOffsetY by animateFloatAsState(
+        targetValue = if (isDragging) dragY.coerceIn(-36f, 90f) else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "miniPlayerDragY"
+    )
 
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer { translationY = animatedOffsetY }
             .background(palette.bgSidebar)
             .pointerInput(Unit) {
                 detectDragGestures(
                     onDragStart = {
                         dragX = 0f
                         dragY = 0f
+                        isDragging = true
                     },
                     onDragEnd = {
+                        isDragging = false
                         when {
-                            dragY < -70f && kotlin.math.abs(dragY) > kotlin.math.abs(dragX) -> onOpenFullPlayer()
+                            dragY < -65f && kotlin.math.abs(dragY) > kotlin.math.abs(dragX) -> onOpenFullPlayer()
+                            dragY > 65f && kotlin.math.abs(dragY) > kotlin.math.abs(dragX) -> onDismiss()
                             dragX < -90f -> onNext()
                             dragX > 90f -> onPrevious()
                         }
@@ -144,6 +158,7 @@ fun MiniPlayerBar(
                         dragY = 0f
                     },
                     onDragCancel = {
+                        isDragging = false
                         dragX = 0f
                         dragY = 0f
                     },
