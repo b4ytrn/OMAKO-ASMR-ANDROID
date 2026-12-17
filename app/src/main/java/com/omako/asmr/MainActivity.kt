@@ -31,8 +31,6 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +40,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -65,6 +64,8 @@ import com.omako.asmr.player.PlaybackController
 import com.omako.asmr.ui.components.AudioFxSheet
 import com.omako.asmr.ui.components.MiniPlayerBar
 import com.omako.asmr.ui.components.PinLockOverlay
+import com.omako.asmr.ui.components.TopToastOverlay
+import com.omako.asmr.ui.components.rememberTopToastState
 import com.omako.asmr.ui.screens.catalog.CatalogFilterBus
 import com.omako.asmr.ui.screens.catalog.CatalogFilterEvent
 import com.omako.asmr.ui.screens.catalog.CatalogScreen
@@ -165,13 +166,10 @@ private fun OmakoRootContent(
     val batchProgress by downloadCoordinator.batchProgress.collectAsState()
     val customPresets by fxPresetRepository.observeCustomPresets().collectAsState(initial = emptyList())
 
-    val snackbarHostState = remember { SnackbarHostState() }
+    val topToastState = rememberTopToastState()
     val scope = rememberCoroutineScope()
     val showToast: (String) -> Unit = { msg ->
-        scope.launch {
-            snackbarHostState.currentSnackbarData?.dismiss()
-            snackbarHostState.showSnackbar(msg)
-        }
+        topToastState.show(msg)
     }
 
     LaunchedEffect(Unit) {
@@ -218,11 +216,11 @@ private fun OmakoRootContent(
         )
     }
 
-    Scaffold(
-        containerColor = palette.bgMain,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = palette.bgMain,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            bottomBar = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 if (playerState.currentTrack != null && !showFullPlayer) {
                     MiniPlayerBar(
@@ -385,5 +383,11 @@ private fun OmakoRootContent(
                 )
             }
         }
+    }
+
+        TopToastOverlay(
+            state = topToastState,
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
     }
 }
