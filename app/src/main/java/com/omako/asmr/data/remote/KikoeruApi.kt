@@ -27,6 +27,11 @@ interface KikoeruApi {
         @Header("Authorization") basicOrBearerAuth: String? = null
     ): Response<JsonElement>
 
+    @POST("api/auth/me")
+    suspend fun loginWithMe(
+        @Body body: LoginRequestDto
+    ): Response<JsonElement>
+
     @POST("api/auth/login")
     suspend fun login(
         @Body body: LoginRequestDto

@@ -30,7 +30,47 @@ class AuthRepository @Inject constructor(
             return AuthResult(false, message = "Username and password required")
         }
 
-        // 1. Primary (official Kikoeru): GET /api/auth/me with Basic Auth
+        val creds = LoginRequestDto(name = cleanUser, password = password)
+
+        // 1. Primary (official Kikoeru / asmr.one): POST /api/auth/me with JSON {"name", "password"}
+        val postMeResp = runCatching { api.loginWithMe(creds) }.getOrNull()
+        if (postMeResp != null && postMeResp.isSuccessful) {
+            val body = postMeResp.body()
+            val token = TokenExtractor.extractTokenRecursively(body).orEmpty()
+            val cookie = extractCookieHeader(postMeResp.headers().values("Set-Cookie"))
+            val resolvedName = extractUsername(body) ?: cleanUser
+            if (token.isNotBlank() || cookie.isNotBlank()) {
+                configRepository.update {
+                    it.copy(
+                        username = resolvedName,
+                        authToken = token,
+                        serverCookie = cookie
+                    )
+                }
+                return AuthResult(true, username = resolvedName, message = "Signed in")
+            }
+        }
+
+        // 2. Fallback (self-hosted Kikoeru): POST /api/auth/login with JSON {"name", "password"}
+        val loginResp = runCatching { api.login(creds) }.getOrNull()
+        if (loginResp != null && loginResp.isSuccessful) {
+            val loginBody = loginResp.body()
+            val token = TokenExtractor.extractTokenRecursively(loginBody).orEmpty()
+            val cookie = extractCookieHeader(loginResp.headers().values("Set-Cookie"))
+            val resolvedName = extractUsername(loginBody) ?: cleanUser
+            if (token.isNotBlank() || cookie.isNotBlank()) {
+                configRepository.update {
+                    it.copy(
+                        username = resolvedName,
+                        authToken = token,
+                        serverCookie = cookie
+                    )
+                }
+                return AuthResult(true, username = resolvedName, message = "Signed in")
+            }
+        }
+
+        // 3. Legacy Basic Auth fallback: GET /api/auth/me with Basic Auth
         val basicHeader = Credentials.basic(cleanUser, password)
         val meResp = runCatching { api.authMe(basicOrBearerAuth = basicHeader) }.getOrNull()
         if (meResp != null && meResp.isSuccessful) {
@@ -50,30 +90,19 @@ class AuthRepository @Inject constructor(
             }
         }
 
-        // 2. Fallback (self-hosted or POST /api/auth/login)
-        val loginResp = runCatching {
-            api.login(LoginRequestDto(name = cleanUser, password = password))
-        }.getOrElse { ex ->
-            return AuthResult(false, message = ex.localizedMessage ?: "Login request failed")
-        }
-
-        if (!loginResp.isSuccessful) {
-            return AuthResult(false, message = "HTTP ${loginResp.code()}: Invalid credentials")
-        }
-
-        val loginBody = loginResp.body()
-        val token = TokenExtractor.extractTokenRecursively(loginBody).orEmpty()
-        val cookie = extractCookieHeader(loginResp.headers().values("Set-Cookie"))
-        val resolvedName = extractUsername(loginBody) ?: cleanUser
-
-        configRepository.update {
-            it.copy(
-                username = resolvedName,
-                authToken = token,
-                serverCookie = cookie
-            )
-        }
-        return AuthResult(true, username = resolvedName, message = "Signed in")
+        val errCode = postMeResp?.code() ?: loginResp?.code() ?: meResp?.code() ?: 0
+        val errDetail = runCatching {
+            postMeResp?.errorBody()?.string()?.takeIf { it.isNotBlank() }
+                ?: loginResp?.errorBody()?.string()?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+        return AuthResult(
+            false,
+            message = if (errCode > 0) {
+                "Login failed (HTTP $errCode)${errDetail?.let { ": $it" } ?: ""}"
+            } else {
+                "Login request failed (network error)"
+            }
+        )
     }
 
     suspend fun loginWithToken(rawToken: String): AuthResult {
