@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -25,20 +26,30 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Backspace
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.UnfoldLess
+import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,11 +67,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,6 +104,7 @@ import com.omako.asmr.domain.model.TrackNodeType
 import com.omako.asmr.domain.model.WorkItem
 import com.omako.asmr.domain.model.WorkTrackNode
 import com.omako.asmr.player.PlayerUiState
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @Composable
@@ -344,10 +358,14 @@ fun DownloadSelectSheet(
     work: WorkItem,
     tree: List<WorkTrackNode>,
     savedRelPaths: Set<String>,
+    translatedMap: Map<String, String> = emptyMap(),
+    initialTranslateTree: Boolean = false,
+    onRequestTranslate: (suspend () -> Map<String, String>)? = null,
     onDismiss: () -> Unit,
     onConfirmDownload: (List<WorkTrackNode>) -> Unit
 ) {
     val palette = LocalOmakoPalette.current
+    val scope = rememberCoroutineScope()
     val allDownloadable = remember(tree) { WorkDetailRepository.flattenDownloadable(tree) }
     val selectedIds = remember(tree) {
         mutableStateMapOf<String, Boolean>().apply {
@@ -357,9 +375,40 @@ fun DownloadSelectSheet(
             }
         }
     }
+    val expandedFolders = remember(tree) { mutableStateMapOf<String, Boolean>() }
+    var filterQuery by remember { mutableStateOf("") }
+    var translateTree by remember { mutableStateOf(initialTranslateTree) }
+    var localTranslatedMap by remember(translatedMap) { mutableStateOf(translatedMap) }
+    var isTranslating by remember { mutableStateOf(false) }
+
+    LaunchedEffect(translateTree) {
+        if (translateTree && onRequestTranslate != null && localTranslatedMap.isEmpty()) {
+            isTranslating = true
+            localTranslatedMap = localTranslatedMap + onRequestTranslate()
+            isTranslating = false
+        }
+    }
 
     fun folderLeaves(folder: WorkTrackNode): List<WorkTrackNode> =
         WorkDetailRepository.flattenDownloadable(folder.children)
+
+    fun collectAllFolderIds(nodes: List<WorkTrackNode>): List<String> {
+        val out = mutableListOf<String>()
+        for (n in nodes) {
+            if (n.type == TrackNodeType.FOLDER) {
+                out.add(n.id)
+                out.addAll(collectAllFolderIds(n.children))
+            }
+        }
+        return out
+    }
+
+    fun formatBytesShort(bytes: Long): String {
+        if (bytes <= 0L) return ""
+        val kb = bytes / 1024.0
+        if (kb < 1024.0) return "%.0f KB".format(kb)
+        return "%.1f MB".format(kb / 1024.0)
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -372,7 +421,7 @@ fun DownloadSelectSheet(
                 .padding(bottom = 24.dp)
         ) {
             Text(
-                text = "Select Files to Download",
+                text = "Download Files",
                 color = palette.textPrimary,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold
@@ -384,12 +433,76 @@ fun DownloadSelectSheet(
             )
             Spacer(modifier = Modifier.height(8.dp))
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = filterQuery,
+                onValueChange = { filterQuery = it },
+                placeholder = { Text("Filter folders & files...", fontSize = 12.sp) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Controls: Translate + Expand/Collapse + Quick Select
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (onRequestTranslate != null) {
+                    FilterChip(
+                        selected = translateTree,
+                        onClick = {
+                            val next = !translateTree
+                            translateTree = next
+                            if (next && localTranslatedMap.isEmpty()) {
+                                scope.launch {
+                                    isTranslating = true
+                                    localTranslatedMap = localTranslatedMap + onRequestTranslate()
+                                    isTranslating = false
+                                }
+                            }
+                        },
+                        label = {
+                            Text(if (isTranslating) "Translating..." else "Translate", fontSize = 11.sp)
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Default.Translate, contentDescription = null, modifier = Modifier.size(14.dp))
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = palette.bgElevated,
+                            selectedContainerColor = palette.accentDim,
+                            selectedLabelColor = palette.accent
+                        )
+                    )
+                }
+
                 TextButton(onClick = { allDownloadable.forEach { selectedIds[it.id] = true } }) {
-                    Text("Select All", color = palette.accent)
+                    Text("All", color = palette.accent, fontSize = 12.sp)
+                }
+                TextButton(onClick = {
+                    allDownloadable.forEach { selectedIds[it.id] = !savedRelPaths.contains(it.relPath) }
+                }) {
+                    Text("Unsaved", color = palette.success, fontSize = 12.sp)
+                }
+                TextButton(onClick = {
+                    allDownloadable.forEach { selectedIds[it.id] = it.type == TrackNodeType.AUDIO }
+                }) {
+                    Text("Audio Only", color = palette.accentDuo, fontSize = 12.sp)
                 }
                 TextButton(onClick = { allDownloadable.forEach { selectedIds[it.id] = false } }) {
-                    Text("Clear", color = palette.textSecondary)
+                    Text("Clear", color = palette.textSecondary, fontSize = 12.sp)
+                }
+                IconButton(onClick = {
+                    collectAllFolderIds(tree).forEach { expandedFolders[it] = true }
+                }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.UnfoldMore, contentDescription = "Expand All", tint = palette.textSecondary, modifier = Modifier.size(18.dp))
+                }
+                IconButton(onClick = {
+                    collectAllFolderIds(tree).forEach { expandedFolders[it] = false }
+                }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.UnfoldLess, contentDescription = "Collapse All", tint = palette.textSecondary, modifier = Modifier.size(18.dp))
                 }
             }
 
@@ -398,16 +511,30 @@ fun DownloadSelectSheet(
                     .fillMaxWidth()
                     .heightIn(max = 360.dp)
             ) {
+                val q = filterQuery.trim()
                 fun flattenForDisplay(nodes: List<WorkTrackNode>, depth: Int): List<Pair<WorkTrackNode, Int>> {
                     val res = mutableListOf<Pair<WorkTrackNode, Int>>()
                     for (n in nodes) {
                         if (n.type == TrackNodeType.FOLDER) {
-                            if (folderLeaves(n).isNotEmpty()) {
-                                res.add(n to depth)
+                            val leaves = folderLeaves(n)
+                            if (leaves.isEmpty()) continue
+                            val matchesFilter = q.isEmpty() || leaves.any {
+                                it.title.contains(q, ignoreCase = true) ||
+                                    (localTranslatedMap[it.title]?.contains(q, ignoreCase = true) == true)
+                            } || n.title.contains(q, ignoreCase = true)
+                            if (!matchesFilter) continue
+                            res.add(n to depth)
+                            val isExp = if (q.isNotEmpty()) true else (expandedFolders[n.id] ?: true)
+                            if (isExp) {
                                 res.addAll(flattenForDisplay(n.children, depth + 1))
                             }
                         } else if (n.type == TrackNodeType.AUDIO || n.type == TrackNodeType.IMAGE) {
-                            res.add(n to depth)
+                            val trans = localTranslatedMap[n.title]
+                            if (q.isEmpty() || n.title.contains(q, ignoreCase = true) ||
+                                (trans?.contains(q, ignoreCase = true) == true)
+                            ) {
+                                res.add(n to depth)
+                            }
                         }
                     }
                     return res
@@ -415,10 +542,11 @@ fun DownloadSelectSheet(
 
                 val rows = flattenForDisplay(tree, 0)
                 items(rows, key = { it.first.id }) { (node, depth) ->
+                    val displayTitle = if (translateTree) localTranslatedMap[node.title] ?: node.title else node.title
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = (depth * 16).dp, top = 2.dp, bottom = 2.dp),
+                            .padding(start = (depth * 14).dp, top = 2.dp, bottom = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (node.type == TrackNodeType.FOLDER) {
@@ -429,6 +557,15 @@ fun DownloadSelectSheet(
                                 checkedCount == leaves.size -> ToggleableState.On
                                 else -> ToggleableState.Indeterminate
                             }
+                            val isExp = expandedFolders[node.id] ?: true
+                            Icon(
+                                imageVector = if (isExp) Icons.Default.ExpandMore else Icons.Default.ChevronRight,
+                                contentDescription = "Toggle Folder",
+                                tint = palette.accent,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clickable { expandedFolders[node.id] = !isExp }
+                            )
                             TriStateCheckbox(
                                 state = tri,
                                 onClick = {
@@ -437,13 +574,23 @@ fun DownloadSelectSheet(
                                 },
                                 colors = CheckboxDefaults.colors(checkedColor = palette.accent)
                             )
+                            Icon(
+                                imageVector = Icons.Default.Folder,
+                                contentDescription = null,
+                                tint = palette.accentDuo,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
                             Text(
-                                text = node.title,
+                                text = "$displayTitle (${leaves.size})",
                                 color = palette.accentDuo,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { expandedFolders[node.id] = !isExp }
                             )
                         } else {
                             val isSaved = savedRelPaths.contains(node.relPath)
@@ -452,16 +599,32 @@ fun DownloadSelectSheet(
                                 onCheckedChange = { checked -> selectedIds[node.id] = checked },
                                 colors = CheckboxDefaults.colors(checkedColor = palette.accent)
                             )
+                            Icon(
+                                imageVector = if (node.type == TrackNodeType.AUDIO) Icons.Default.AudioFile else Icons.Default.Image,
+                                contentDescription = null,
+                                tint = if (node.type == TrackNodeType.AUDIO) palette.accent else palette.success,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = node.title,
+                                    text = displayTitle,
                                     color = palette.textPrimary,
-                                    fontSize = 13.sp,
+                                    fontSize = 12.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (isSaved) {
-                                    Text("Already saved", color = palette.success, fontSize = 10.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    if (node.hasSubtitle) {
+                                        PillBadge(text = "SUB", bg = palette.bgElevated, fg = palette.subtitle)
+                                    }
+                                    if (isSaved) {
+                                        PillBadge(text = "SAVED", bg = palette.success, fg = palette.bgMain)
+                                    }
+                                    val sizeLabel = formatBytesShort(node.sizeBytes)
+                                    if (sizeLabel.isNotEmpty()) {
+                                        Text(sizeLabel, color = palette.textMuted, fontSize = 10.sp)
+                                    }
                                 }
                             }
                             PillBadge(text = node.formatBadge, bg = palette.bgElevated, fg = palette.textSecondary)
@@ -472,13 +635,15 @@ fun DownloadSelectSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
             val selectedList = allDownloadable.filter { selectedIds[it.id] == true }
+            val totalSelectedBytes = selectedList.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+            val sizeText = formatBytesShort(totalSelectedBytes).let { if (it.isNotEmpty()) " • $it" else "" }
             Button(
                 onClick = { onConfirmDownload(selectedList) },
                 enabled = selectedList.isNotEmpty(),
                 colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.bgMain),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Download Selected (${selectedList.size})", fontWeight = FontWeight.Bold)
+                Text("Download Selected (${selectedList.size}$sizeText)", fontWeight = FontWeight.Bold)
             }
         }
     }

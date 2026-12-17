@@ -402,17 +402,18 @@ private fun WorkOverflowMenu(
                 onClick = { onDismiss(); it() }
             )
         }
-        onDownloadAll?.let {
+        if (onDownloadSelect != null) {
             DropdownMenuItem(
-                text = { Text("Download All", color = palette.textPrimary) },
-                onClick = { onDismiss(); it() }
+                text = { Text("Download...", color = palette.textPrimary) },
+                onClick = { onDismiss(); onDownloadSelect() }
             )
-        }
-        onDownloadSelect?.let {
-            DropdownMenuItem(
-                text = { Text("Download Select...", color = palette.textPrimary) },
-                onClick = { onDismiss(); it() }
-            )
+        } else {
+            onDownloadAll?.let {
+                DropdownMenuItem(
+                    text = { Text("Download All", color = palette.textPrimary) },
+                    onClick = { onDismiss(); it() }
+                )
+            }
         }
         onAddToPlaylist?.let {
             DropdownMenuItem(

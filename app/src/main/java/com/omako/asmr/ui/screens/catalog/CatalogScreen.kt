@@ -675,7 +675,6 @@ fun CatalogScreen(
                                 isListMode = false,
                                 onClick = { onOpenWork(work.id, false) },
                                 onPlayAll = { viewModel.playWorkAll(work, onToast) },
-                                onDownloadAll = { viewModel.downloadWorkAll(work, onToast) },
                                 onDownloadSelect = {
                                     viewModel.loadWorkTreeForSelect(
                                         work,
@@ -715,7 +714,6 @@ fun CatalogScreen(
                                 isListMode = true,
                                 onClick = { onOpenWork(work.id, false) },
                                 onPlayAll = { viewModel.playWorkAll(work, onToast) },
-                                onDownloadAll = { viewModel.downloadWorkAll(work, onToast) },
                                 onDownloadSelect = {
                                     viewModel.loadWorkTreeForSelect(
                                         work,

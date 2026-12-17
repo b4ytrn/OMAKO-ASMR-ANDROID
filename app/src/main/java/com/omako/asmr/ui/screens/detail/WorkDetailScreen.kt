@@ -224,6 +224,24 @@ class WorkDetailViewModel @Inject constructor(
         if (next) maybeTranslate()
     }
 
+    suspend fun translateTreeAndReturn(): Map<String, String> {
+        val st = _uiState.value
+        val cfg = configRepository.current()
+        val lang = if (cfg.subtitleTranslateTarget == "off") "en" else cfg.subtitleTranslateTarget
+        val texts = mutableListOf<String>()
+        fun collectTitles(nodes: List<WorkTrackNode>) {
+            nodes.forEach { n ->
+                texts.add(n.title)
+                if (n.children.isNotEmpty()) collectTitles(n.children)
+            }
+        }
+        collectTitles(st.tree)
+        if (texts.isEmpty()) return st.translatedMap
+        val map = translatorClient.translateTexts(texts, lang)
+        _uiState.update { it.copy(translatedMap = it.translatedMap + map) }
+        return _uiState.value.translatedMap
+    }
+
     private fun maybeTranslate() {
         val st = _uiState.value
         if (!st.translateTitle && !st.translateTree) return
@@ -431,6 +449,9 @@ fun WorkDetailScreen(
             work = state.work!!,
             tree = state.tree,
             savedRelPaths = savedPaths,
+            translatedMap = state.translatedMap,
+            initialTranslateTree = state.translateTree,
+            onRequestTranslate = { viewModel.translateTreeAndReturn() },
             onDismiss = { showDownloadSelect = false },
             onConfirmDownload = { nodes ->
                 viewModel.downloadSelected(nodes, onToast)
@@ -636,7 +657,7 @@ fun WorkDetailScreen(
                                         Text("Play All", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                     }
                                     Button(
-                                        onClick = { viewModel.downloadAll(onToast) },
+                                        onClick = { showDownloadSelect = true },
                                         colors = ButtonDefaults.buttonColors(containerColor = palette.bgElevated, contentColor = palette.textPrimary),
                                         modifier = Modifier.weight(1f)
                                     ) {
@@ -668,14 +689,6 @@ fun WorkDetailScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    OutlinedButton(
-                                        onClick = { showDownloadSelect = true },
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(Icons.Default.Checklist, contentDescription = null, modifier = Modifier.size(16.dp), tint = palette.accent)
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Select...", color = palette.textPrimary, fontSize = 12.sp)
-                                    }
                                     OutlinedButton(
                                         onClick = {
                                             viewModel.loadPlaylists(onToast)
