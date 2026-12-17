@@ -35,6 +35,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +58,7 @@ import com.omako.asmr.core.config.ConfigRepository
 import com.omako.asmr.core.security.AppLockManager
 import com.omako.asmr.core.theme.LocalOmakoPalette
 import com.omako.asmr.core.theme.OmakoTheme
+import com.omako.asmr.core.update.AppUpdateManager
 import com.omako.asmr.data.repository.FxPresetRepository
 import com.omako.asmr.download.DownloadQueueCoordinator
 import com.omako.asmr.player.PlaybackController
@@ -92,6 +94,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var fxPresetRepository: FxPresetRepository
     @Inject lateinit var appLockManager: AppLockManager
     @Inject lateinit var catalogFilterBus: CatalogFilterBus
+    @Inject lateinit var appUpdateManager: AppUpdateManager
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -127,7 +130,8 @@ class MainActivity : ComponentActivity() {
                         playbackController = playbackController,
                         downloadCoordinator = downloadCoordinator,
                         fxPresetRepository = fxPresetRepository,
-                        catalogFilterBus = catalogFilterBus
+                        catalogFilterBus = catalogFilterBus,
+                        appUpdateManager = appUpdateManager
                     )
 
                     if (isLocked) {
@@ -149,7 +153,8 @@ private fun OmakoRootContent(
     playbackController: PlaybackController,
     downloadCoordinator: DownloadQueueCoordinator,
     fxPresetRepository: FxPresetRepository,
-    catalogFilterBus: CatalogFilterBus
+    catalogFilterBus: CatalogFilterBus,
+    appUpdateManager: AppUpdateManager
 ) {
     val palette = LocalOmakoPalette.current
     val navController = rememberNavController()
@@ -166,6 +171,21 @@ private fun OmakoRootContent(
         scope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val currentCfg = configRepository.current()
+        val now = System.currentTimeMillis()
+        val oneDayMs = 24L * 60L * 60L * 1000L
+        if (currentCfg.autoCheckUpdate && (now - currentCfg.lastUpdateCheckAt) >= oneDayMs) {
+            configRepository.update { it.copy(lastUpdateCheckAt = now) }
+            appUpdateManager.checkForUpdate().onSuccess { info ->
+                if (info.isUpdateAvailable) {
+                    val sha = info.remoteCommitSha?.take(7) ?: info.tagName
+                    showToast("Update tersedia ($sha) — buka Settings untuk install")
+                }
+            }
         }
     }
 
@@ -210,6 +230,7 @@ private fun OmakoRootContent(
                         blurCovers = config.blurCovers,
                         onTogglePlayPause = { playbackController.togglePlayPause() },
                         onNext = { playbackController.next() },
+                        onPrevious = { playbackController.previous() },
                         onOpenFx = { showFxSheet = true },
                         onOpenFullPlayer = { showFullPlayer = true }
                     )

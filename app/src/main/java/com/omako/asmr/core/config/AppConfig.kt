@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -43,6 +44,8 @@ data class AppConfig(
     val subtitleOffsetMs: Int = 0,
     val floatingLyricsEnabled: Boolean = false,
     val seekStepSeconds: Int = 10,
+    val autoCheckUpdate: Boolean = true,
+    val lastUpdateCheckAt: Long = 0L,
     val searchHistory: List<String> = emptyList(),
     // Audio FX persisted state
     val fxPresetKey: String = "off",
@@ -127,6 +130,8 @@ class ConfigRepository @Inject constructor(
         val subtitleOffsetMs = intPreferencesKey("subtitle_offset_ms")
         val floatingLyricsEnabled = booleanPreferencesKey("floating_lyrics_enabled")
         val seekStepSeconds = intPreferencesKey("seek_step_seconds")
+        val autoCheckUpdate = booleanPreferencesKey("auto_check_update")
+        val lastUpdateCheckAt = longPreferencesKey("last_update_check_at")
         val searchHistory = stringPreferencesKey("search_history_json")
 
         val fxPresetKey = stringPreferencesKey("fx_preset_key")
@@ -177,6 +182,8 @@ class ConfigRepository @Inject constructor(
             subtitleOffsetMs = (prefs[Keys.subtitleOffsetMs] ?: 0).coerceIn(-5000, 5000),
             floatingLyricsEnabled = prefs[Keys.floatingLyricsEnabled] ?: false,
             seekStepSeconds = (prefs[Keys.seekStepSeconds] ?: 10).coerceIn(5, 60),
+            autoCheckUpdate = prefs[Keys.autoCheckUpdate] ?: true,
+            lastUpdateCheckAt = prefs[Keys.lastUpdateCheckAt] ?: 0L,
             searchHistory = historyList,
             fxPresetKey = prefs[Keys.fxPresetKey] ?: "off",
             fxLayeredEnabled = prefs[Keys.fxLayeredEnabled] ?: false,
@@ -226,6 +233,8 @@ class ConfigRepository @Inject constructor(
             prefs[Keys.subtitleOffsetMs] = next.subtitleOffsetMs.coerceIn(-5000, 5000)
             prefs[Keys.floatingLyricsEnabled] = next.floatingLyricsEnabled
             prefs[Keys.seekStepSeconds] = next.seekStepSeconds.coerceIn(5, 60)
+            prefs[Keys.autoCheckUpdate] = next.autoCheckUpdate
+            prefs[Keys.lastUpdateCheckAt] = next.lastUpdateCheckAt
             prefs[Keys.searchHistory] = json.encodeToString(next.searchHistory.take(25))
 
             prefs[Keys.fxPresetKey] = next.fxPresetKey

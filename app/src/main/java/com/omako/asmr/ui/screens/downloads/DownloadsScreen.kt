@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -40,6 +41,7 @@ import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -96,6 +98,9 @@ class DownloadsViewModel @Inject constructor(
     private val _translatedMap = MutableStateFlow<Map<String, String>>(emptyMap())
     val translatedMap: StateFlow<Map<String, String>> = _translatedMap.asStateFlow()
 
+    private val _isScanning = MutableStateFlow(false)
+    val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
+
     init {
         viewModelScope.launch {
             _translateTitles.value = configRepository.current().translateTitlesDefault
@@ -105,8 +110,10 @@ class DownloadsViewModel @Inject constructor(
 
     fun rescan() {
         viewModelScope.launch {
+            _isScanning.value = true
             val works = offlineScannerRepository.rescan()
             if (_translateTitles.value) translateOffline(works)
+            _isScanning.value = false
         }
     }
 
@@ -145,6 +152,7 @@ class DownloadsViewModel @Inject constructor(
     fun deleteAll() = viewModelScope.launch { coordinator.deleteAll() }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DownloadsScreen(
     onOpenWork: (Long, Boolean) -> Unit,
@@ -158,9 +166,46 @@ fun DownloadsScreen(
     val config by viewModel.configFlow.collectAsState(initial = com.omako.asmr.core.config.AppConfig())
     val translateTitles by viewModel.translateTitles.collectAsState()
     val translatedMap by viewModel.translatedMap.collectAsState()
+    val isScanning by viewModel.isScanning.collectAsState()
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var deleteConfirmTarget by remember { mutableStateOf<OfflineWorkBundle?>(null) }
+    var confirmQueueAction by remember { mutableStateOf<String?>(null) }
+
+    confirmQueueAction?.let { action ->
+        AlertDialog(
+            onDismissRequest = { confirmQueueAction = null },
+            containerColor = palette.bgElevated,
+            title = {
+                Text(
+                    if (action == "cancel_all") "Cancel All Downloads?" else "Delete All Queue Tasks?",
+                    color = palette.textPrimary
+                )
+            },
+            text = {
+                Text(
+                    if (action == "cancel_all") "Active and queued downloads will be cancelled."
+                    else "All tasks in the download queue list will be removed.",
+                    color = palette.textSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (action == "cancel_all") {
+                        viewModel.cancelAll()
+                        onToast("Cancelled all downloads")
+                    } else {
+                        viewModel.deleteAll()
+                        onToast("Deleted queue tasks")
+                    }
+                    confirmQueueAction = null
+                }) { Text("Confirm", color = palette.danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmQueueAction = null }) { Text("Back", color = palette.textSecondary) }
+            }
+        )
+    }
 
     deleteConfirmTarget?.let { target ->
         AlertDialog(
@@ -266,42 +311,48 @@ fun DownloadsScreen(
                 }
             }
 
-            if (offlineWorks.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("No downloaded works yet", color = palette.textMuted, fontSize = 14.sp)
-                }
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 160.dp),
-                    contentPadding = PaddingValues(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(offlineWorks, key = { it.work.id }) { bundle ->
-                        val titleToShow = if (translateTitles) {
-                            translatedMap[bundle.work.title] ?: bundle.work.title
-                        } else bundle.work.title
+            PullToRefreshBox(
+                isRefreshing = isScanning,
+                onRefresh = { viewModel.rescan() },
+                modifier = Modifier.fillMaxSize()
+            ) {
+                if (offlineWorks.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("No downloaded works yet", color = palette.textMuted, fontSize = 14.sp)
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 160.dp),
+                        contentPadding = PaddingValues(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(offlineWorks, key = { it.work.id }) { bundle ->
+                            val titleToShow = if (translateTitles) {
+                                translatedMap[bundle.work.title] ?: bundle.work.title
+                            } else bundle.work.title
 
-                        Box {
-                            WorkCard(
-                                work = bundle.work,
-                                isSaved = true,
-                                blurCovers = config.blurCovers,
-                                displayTitle = titleToShow,
-                                isListMode = false,
-                                onClick = { onOpenWork(bundle.work.id, true) },
-                                onPlayAll = { viewModel.playOfflineWork(bundle) },
-                                onToast = onToast
-                            )
-                            IconButton(
-                                onClick = { deleteConfirmTarget = bundle },
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(4.dp)
-                                    .size(28.dp)
-                            ) {
-                                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = palette.danger, modifier = Modifier.size(16.dp))
+                            Box {
+                                WorkCard(
+                                    work = bundle.work,
+                                    isSaved = true,
+                                    blurCovers = config.blurCovers,
+                                    displayTitle = titleToShow,
+                                    isListMode = false,
+                                    onClick = { onOpenWork(bundle.work.id, true) },
+                                    onPlayAll = { viewModel.playOfflineWork(bundle) },
+                                    onToast = onToast
+                                )
+                                IconButton(
+                                    onClick = { deleteConfirmTarget = bundle },
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(4.dp)
+                                        .size(28.dp)
+                                ) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Delete", tint = palette.danger, modifier = Modifier.size(16.dp))
+                                }
                             }
                         }
                     }
@@ -319,8 +370,8 @@ fun DownloadsScreen(
                 TextButton(onClick = { viewModel.pauseAll() }) { Text("Pause All", color = palette.warning, fontSize = 11.sp) }
                 TextButton(onClick = { viewModel.resumeAll() }) { Text("Resume", color = palette.accent, fontSize = 11.sp) }
                 TextButton(onClick = { viewModel.clearFinished() }) { Text("Clear Done", color = palette.textSecondary, fontSize = 11.sp) }
-                TextButton(onClick = { viewModel.cancelAll() }) { Text("Cancel All", color = palette.danger, fontSize = 11.sp) }
-                TextButton(onClick = { viewModel.deleteAll() }) { Text("Delete All", color = palette.danger, fontSize = 11.sp) }
+                TextButton(onClick = { confirmQueueAction = "cancel_all" }) { Text("Cancel All", color = palette.danger, fontSize = 11.sp) }
+                TextButton(onClick = { confirmQueueAction = "delete_all" }) { Text("Delete All", color = palette.danger, fontSize = 11.sp) }
             }
 
             if (tasks.isEmpty()) {

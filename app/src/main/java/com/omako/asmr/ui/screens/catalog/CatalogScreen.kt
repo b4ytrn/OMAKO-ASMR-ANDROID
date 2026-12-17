@@ -54,6 +54,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -89,6 +90,7 @@ import com.omako.asmr.player.PlaybackController
 import com.omako.asmr.ui.components.AddToPlaylistDialog
 import com.omako.asmr.ui.components.DownloadSelectSheet
 import com.omako.asmr.ui.components.WorkCard
+import com.omako.asmr.ui.components.WorkSkeletonCard
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -324,6 +326,7 @@ class CatalogViewModel @Inject constructor(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CatalogScreen(
     onOpenWork: (Long, Boolean) -> Unit,
@@ -608,14 +611,33 @@ fun CatalogScreen(
             }
         }
 
-        // Body
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        // Body with PullToRefresh + Lightweight Skeletons
+        PullToRefreshBox(
+            isRefreshing = state.isLoading && state.works.isNotEmpty(),
+            onRefresh = { viewModel.loadWorks() },
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) {
             when {
                 state.isLoading && state.works.isEmpty() -> {
-                    CircularProgressIndicator(
-                        color = palette.accent,
-                        modifier = Modifier.align(Alignment.Center)
-                    )
+                    if (!state.isListMode) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 160.dp),
+                            contentPadding = PaddingValues(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(6) { WorkSkeletonCard(isListMode = false) }
+                        }
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(6) { WorkSkeletonCard(isListMode = true) }
+                        }
+                    }
                 }
                 state.error != null && state.works.isEmpty() -> {
                     Column(

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -31,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -150,6 +152,26 @@ fun HistoryScreen(
     val config by viewModel.configFlow.collectAsState(initial = com.omako.asmr.core.config.AppConfig())
     val translateTitles by viewModel.translateTitles.collectAsState()
     val translatedMap by viewModel.translatedMap.collectAsState()
+    var showClearConfirm by remember { mutableStateOf(false) }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            containerColor = palette.bgElevated,
+            title = { Text("Clear Playback History?", color = palette.textPrimary) },
+            text = { Text("Remove all ${history.size} items from playback history?", color = palette.textSecondary) },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.clearAll()
+                    showClearConfirm = false
+                    onToast("Cleared history")
+                }) { Text("Clear All", color = palette.danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) { Text("Cancel", color = palette.textSecondary) }
+            }
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -177,7 +199,9 @@ fun HistoryScreen(
                         selectedLabelColor = palette.accent
                     )
                 )
-                IconButton(onClick = { viewModel.clearAll(); onToast("Cleared history") }) {
+                IconButton(
+                    onClick = { if (history.isNotEmpty()) showClearConfirm = true }
+                ) {
                     Icon(Icons.Default.DeleteSweep, contentDescription = "Clear All", tint = palette.danger)
                 }
             }

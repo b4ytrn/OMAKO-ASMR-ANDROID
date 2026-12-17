@@ -32,6 +32,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -62,21 +63,33 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.omako.asmr.BuildConfig
 import com.omako.asmr.core.config.AppConfig
 import com.omako.asmr.core.config.ConfigRepository
 import com.omako.asmr.core.security.AppLockManager
 import com.omako.asmr.core.storage.StoragePathResolver
 import com.omako.asmr.core.theme.LocalOmakoPalette
 import com.omako.asmr.core.theme.OmakoPalettes
+import com.omako.asmr.core.update.AppUpdateInfo
+import com.omako.asmr.core.update.AppUpdateManager
 import com.omako.asmr.data.repository.AuthRepository
 import com.omako.asmr.data.repository.OfflineScannerRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import kotlin.math.roundToInt
+
+data class UpdateUiState(
+    val isChecking: Boolean = false,
+    val isDownloading: Boolean = false,
+    val downloadProgress: Float = 0f,
+    val updateInfo: AppUpdateInfo? = null,
+    val error: String? = null
+)
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
@@ -84,7 +97,8 @@ class SettingsViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val appLockManager: AppLockManager,
     private val storagePathResolver: StoragePathResolver,
-    private val offlineScannerRepository: OfflineScannerRepository
+    private val offlineScannerRepository: OfflineScannerRepository,
+    private val appUpdateManager: AppUpdateManager
 ) : ViewModel() {
 
     val configFlow = configRepository.configFlow
@@ -94,6 +108,9 @@ class SettingsViewModel @Inject constructor(
 
     private val _lrcCacheMb = MutableStateFlow(0.0)
     val lrcCacheMb: StateFlow<Double> = _lrcCacheMb.asStateFlow()
+
+    private val _updateState = MutableStateFlow(UpdateUiState())
+    val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
 
     init {
         refreshCacheSizes()
@@ -173,6 +190,49 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun defaultDownloadsPath(): String = storagePathResolver.getDefaultDownloadsRoot().absolutePath
+
+    fun checkForUpdate(onToast: (String) -> Unit) {
+        viewModelScope.launch {
+            _updateState.update { it.copy(isChecking = true, error = null) }
+            appUpdateManager.checkForUpdate()
+                .onSuccess { info ->
+                    _updateState.update { it.copy(isChecking = false, updateInfo = info) }
+                    val msg = if (info.isUpdateAvailable) {
+                        "Update available (${info.remoteCommitSha?.take(7) ?: info.tagName})"
+                    } else {
+                        "You are on the latest nightly build"
+                    }
+                    onToast(msg)
+                }
+                .onFailure { err ->
+                    val msg = err.localizedMessage ?: "Failed to check update"
+                    _updateState.update { it.copy(isChecking = false, error = msg) }
+                    onToast(msg)
+                }
+        }
+    }
+
+    fun downloadAndInstallUpdate(onToast: (String) -> Unit) {
+        val info = _updateState.value.updateInfo ?: return
+        if (!appUpdateManager.canRequestPackageInstalls()) {
+            onToast("Allow 'Install unknown apps' for OMAKO ASMR, then tap again")
+            appUpdateManager.openInstallPermissionSettings()
+            return
+        }
+        viewModelScope.launch {
+            _updateState.update { it.copy(isDownloading = true, downloadProgress = 0f, error = null) }
+            appUpdateManager.downloadApk(info.apkDownloadUrl) { prog ->
+                _updateState.update { it.copy(downloadProgress = prog) }
+            }.onSuccess { apkFile ->
+                _updateState.update { it.copy(isDownloading = false, downloadProgress = 1f) }
+                appUpdateManager.installApk(apkFile)
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "APK download failed"
+                _updateState.update { it.copy(isDownloading = false, error = msg) }
+                onToast(msg)
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -186,6 +246,7 @@ fun SettingsScreen(
     val config by viewModel.configFlow.collectAsState(initial = AppConfig())
     val coverCacheMb by viewModel.coverCacheMb.collectAsState()
     val lrcCacheMb by viewModel.lrcCacheMb.collectAsState()
+    val updateState by viewModel.updateState.collectAsState()
     val context = LocalContext.current
 
     var serverUrlInput by remember(config.serverUrl) { mutableStateOf(config.serverUrl) }
@@ -407,7 +468,37 @@ fun SettingsScreen(
             HorizontalDivider(color = palette.border)
 
             // Translation & Behavior
-            SectionHeader("Language & Translation")
+            SectionHeader("Language, Playback & Translation")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("UI Language:", color = palette.textSecondary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                listOf("en" to "English", "id" to "Indonesia").forEach { (code, label) ->
+                    val sel = config.uiLanguage == code
+                    Surface(
+                        color = if (sel) palette.accentDim else palette.bgSurface,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .border(1.dp, if (sel) palette.accent else palette.border, RoundedCornerShape(8.dp))
+                            .clickable { viewModel.updateConfig { it.copy(uiLanguage = code) } }
+                    ) {
+                        Text(label, color = if (sel) palette.accent else palette.textPrimary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Seek Step:", color = palette.textSecondary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                listOf(5, 10, 15, 30).forEach { sec ->
+                    val sel = config.seekStepSeconds == sec
+                    Surface(
+                        color = if (sel) palette.accentDim else palette.bgSurface,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .border(1.dp, if (sel) palette.accent else palette.border, RoundedCornerShape(8.dp))
+                            .clickable { viewModel.updateConfig { it.copy(seekStepSeconds = sec) } }
+                    ) {
+                        Text("${sec}s", color = if (sel) palette.accent else palette.textPrimary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                    }
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Subtitle Target:", color = palette.textSecondary, fontSize = 13.sp, modifier = Modifier.weight(1f))
                 listOf("off" to "Off", "id" to "ID", "en" to "EN").forEach { (code, label) ->
@@ -450,7 +541,22 @@ fun SettingsScreen(
                         viewModel.setDownloadsTreeUri("")
                         onToast("Reset to default Downloads folder")
                     }
-                ) { Text("Reset Default", color = palette.textPrimary) }
+                ) { Text("Reset", color = palette.textPrimary) }
+                OutlinedButton(
+                    onClick = {
+                        val targetUri = if (config.downloadsTreeUri.isNotBlank()) {
+                            Uri.parse(config.downloadsTreeUri)
+                        } else {
+                            Uri.fromFile(java.io.File(viewModel.defaultDownloadsPath()))
+                        }
+                        val intent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(targetUri, "resource/folder")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        runCatching { context.startActivity(intent) }
+                            .onFailure { onToast("Path: ${viewModel.defaultDownloadsPath()}") }
+                    }
+                ) { Text("Open", color = palette.accent) }
             }
 
             Text("Parallel Downloads: ${config.parallelDownloads}", color = palette.textPrimary, fontSize = 13.sp)
@@ -505,6 +611,79 @@ fun SettingsScreen(
                 }
                 SettingsSwitch("Pause Playback on Lock", config.pauseOnLock) { v ->
                     viewModel.updateConfig { it.copy(pauseOnLock = v) }
+                }
+            }
+
+            HorizontalDivider(color = palette.border)
+
+            // App Update (GitHub Nightly)
+            SectionHeader("App Update (GitHub Nightly)")
+            SettingsSwitch("Auto-check Update (Daily)", config.autoCheckUpdate) { v ->
+                viewModel.updateConfig { it.copy(autoCheckUpdate = v) }
+            }
+            Text(
+                text = "Current: ${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
+                color = palette.textSecondary,
+                fontSize = 12.sp
+            )
+
+            updateState.updateInfo?.let { info ->
+                val sizeMb = info.apkSizeBytes / (1024.0 * 1024.0)
+                val shortSha = info.remoteCommitSha?.take(7) ?: info.tagName
+                Text(
+                    text = if (info.isUpdateAvailable) {
+                        "Update ready: $shortSha (%.1f MB)".format(sizeMb)
+                    } else {
+                        "Latest nightly: $shortSha (%.1f MB) — Up to date".format(sizeMb)
+                    },
+                    color = if (info.isUpdateAvailable) palette.success else palette.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
+            updateState.error?.let { err ->
+                Text(err, color = palette.danger, fontSize = 12.sp)
+            }
+
+            if (updateState.isDownloading) {
+                LinearProgressIndicator(
+                    progress = { updateState.downloadProgress },
+                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                    color = palette.accent,
+                    trackColor = palette.border
+                )
+                Text(
+                    text = "Downloading APK... ${(updateState.downloadProgress * 100).roundToInt()}%",
+                    color = palette.accent,
+                    fontSize = 11.sp
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { viewModel.checkForUpdate(onToast) },
+                    enabled = !updateState.isChecking && !updateState.isDownloading,
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.bgElevated, contentColor = palette.accent),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(if (updateState.isChecking) "Checking..." else "Check Update", fontSize = 12.sp)
+                }
+
+                val info = updateState.updateInfo
+                if (info != null) {
+                    Button(
+                        onClick = { viewModel.downloadAndInstallUpdate(onToast) },
+                        enabled = !updateState.isDownloading,
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.bgMain),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = if (info.isUpdateAvailable) "Download & Install" else "Reinstall APK",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
 

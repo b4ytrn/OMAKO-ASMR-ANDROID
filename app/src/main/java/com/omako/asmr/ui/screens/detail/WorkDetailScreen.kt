@@ -358,6 +358,35 @@ class WorkDetailViewModel @Inject constructor(
                 .onFailure { onToast("Error: ${it.localizedMessage}") }
         }
     }
+
+    fun quickAddToSystemPlaylist(isLike: Boolean, onToast: (String) -> Unit) {
+        val work = _uiState.value.work ?: return
+        viewModelScope.launch {
+            val playlists = _uiState.value.playlists.ifEmpty {
+                runCatching { playlistRepository.getPlaylists() }.getOrElse {
+                    onToast("Sign in in Settings to use Like/Mark")
+                    return@launch
+                }.also { list -> _uiState.update { it.copy(playlists = list) } }
+            }
+            val target = playlists.firstOrNull { pl ->
+                val upper = pl.name.uppercase()
+                if (isLike) upper.contains("LIKED") else upper.contains("MARKED")
+            }
+            if (target == null) {
+                onToast(if (isLike) "Liked playlist not found" else "Marked playlist not found")
+                return@launch
+            }
+            runCatching { playlistRepository.addWorkToPlaylist(target.id, work) }
+                .onSuccess { ok ->
+                    onToast(
+                        if (ok) {
+                            if (isLike) "♥ Added ${work.rjCode} to Liked" else "★ Added ${work.rjCode} to Marked"
+                        } else "Failed to update playlist"
+                    )
+                }
+                .onFailure { onToast("Error: ${it.localizedMessage}") }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -614,6 +643,24 @@ fun WorkDetailScreen(
                                         Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(4.dp))
                                         Text("Download", fontSize = 12.sp)
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { viewModel.quickAddToSystemPlaylist(isLike = true, onToast = onToast) },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("♥ Like", color = palette.accentDuo, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { viewModel.quickAddToSystemPlaylist(isLike = false, onToast = onToast) },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("★ Mark", color = palette.warning, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
 

@@ -3,6 +3,7 @@ package com.omako.asmr.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -98,6 +99,7 @@ fun MiniPlayerBar(
     blurCovers: Boolean,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
+    onPrevious: () -> Unit = {},
     onOpenFx: () -> Unit,
     onOpenFullPlayer: () -> Unit,
     modifier: Modifier = Modifier
@@ -105,11 +107,39 @@ fun MiniPlayerBar(
     val work = playerState.currentWork ?: return
     val track = playerState.currentTrack ?: return
     val palette = LocalOmakoPalette.current
+    var dragX by remember { mutableFloatStateOf(0f) }
+    var dragY by remember { mutableFloatStateOf(0f) }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .background(palette.bgSidebar)
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = {
+                        dragX = 0f
+                        dragY = 0f
+                    },
+                    onDragEnd = {
+                        when {
+                            dragY < -70f && kotlin.math.abs(dragY) > kotlin.math.abs(dragX) -> onOpenFullPlayer()
+                            dragX < -90f -> onNext()
+                            dragX > 90f -> onPrevious()
+                        }
+                        dragX = 0f
+                        dragY = 0f
+                    },
+                    onDragCancel = {
+                        dragX = 0f
+                        dragY = 0f
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        dragX += dragAmount.x
+                        dragY += dragAmount.y
+                    }
+                )
+            }
             .clickable(onClick = onOpenFullPlayer)
     ) {
         val progress = if (playerState.durationMs > 0L) {

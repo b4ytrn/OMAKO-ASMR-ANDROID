@@ -62,6 +62,7 @@ fun WorkCard(
     onDownloadAll: (() -> Unit)? = null,
     onDownloadSelect: (() -> Unit)? = null,
     onAddToPlaylist: (() -> Unit)? = null,
+    onRemoveFromPlaylist: (() -> Unit)? = null,
     onFilterByCircle: (() -> Unit)? = null,
     onToast: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -202,6 +203,7 @@ fun WorkCard(
                             onDownloadAll = onDownloadAll,
                             onDownloadSelect = onDownloadSelect,
                             onAddToPlaylist = onAddToPlaylist,
+                            onRemoveFromPlaylist = onRemoveFromPlaylist,
                             onFilterByCircle = onFilterByCircle,
                             onCopyRj = {
                                 clipboard.setText(AnnotatedString(work.rjCode))
@@ -341,6 +343,7 @@ fun WorkCard(
                     onDownloadAll = onDownloadAll,
                     onDownloadSelect = onDownloadSelect,
                     onAddToPlaylist = onAddToPlaylist,
+                    onRemoveFromPlaylist = onRemoveFromPlaylist,
                     onFilterByCircle = onFilterByCircle,
                     onCopyRj = {
                         clipboard.setText(AnnotatedString(work.rjCode))
@@ -383,6 +386,7 @@ private fun WorkOverflowMenu(
     onDownloadAll: (() -> Unit)?,
     onDownloadSelect: (() -> Unit)?,
     onAddToPlaylist: (() -> Unit)?,
+    onRemoveFromPlaylist: (() -> Unit)?,
     onFilterByCircle: (() -> Unit)?,
     onCopyRj: () -> Unit
 ) {
@@ -416,6 +420,12 @@ private fun WorkOverflowMenu(
                 onClick = { onDismiss(); it() }
             )
         }
+        onRemoveFromPlaylist?.let {
+            DropdownMenuItem(
+                text = { Text("Remove from Playlist", color = palette.danger) },
+                onClick = { onDismiss(); it() }
+            )
+        }
         if (onFilterByCircle != null && work.circleName.isNotBlank()) {
             DropdownMenuItem(
                 text = { Text("Filter by Circle", color = palette.textPrimary) },
@@ -426,5 +436,57 @@ private fun WorkOverflowMenu(
             text = { Text("Copy ${work.rjCode}", color = palette.accent) },
             onClick = { onDismiss(); onCopyRj() }
         )
+    }
+}
+
+@Composable
+fun WorkSkeletonCard(
+    isListMode: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalOmakoPalette.current
+    val shape = RoundedCornerShape(12.dp)
+    if (!isListMode) {
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(palette.bgSurface)
+                .border(1.dp, palette.border, shape)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1.33f)
+                    .background(palette.bgElevated)
+            )
+            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(modifier = Modifier.fillMaxWidth(0.9f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(palette.bgElevated))
+                Box(modifier = Modifier.fillMaxWidth(0.6f).height(10.dp).clip(RoundedCornerShape(4.dp)).background(palette.bgElevated))
+            }
+        }
+    } else {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(palette.bgSurface)
+                .border(1.dp, palette.border, shape)
+                .padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(108.dp)
+                    .height(82.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(palette.bgElevated)
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(modifier = Modifier.fillMaxWidth(0.85f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(palette.bgElevated))
+                Box(modifier = Modifier.fillMaxWidth(0.55f).height(10.dp).clip(RoundedCornerShape(4.dp)).background(palette.bgElevated))
+            }
+        }
     }
 }

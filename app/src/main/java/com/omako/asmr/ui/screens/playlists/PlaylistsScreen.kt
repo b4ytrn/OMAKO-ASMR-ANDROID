@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
@@ -39,6 +40,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -203,8 +205,24 @@ class PlaylistsViewModel @Inject constructor(
                 .onFailure { onToast("Failed: ${it.localizedMessage}") }
         }
     }
+
+    fun removeFromPlaylist(playlist: PlaylistItem, work: WorkItem, onToast: (String) -> Unit) {
+        viewModelScope.launch {
+            runCatching { playlistRepository.removeWorkFromPlaylist(playlist.id, work) }
+                .onSuccess { ok ->
+                    if (ok) {
+                        onToast("Removed ${work.rjCode} from ${playlist.displayName}")
+                        _uiState.update { st -> st.copy(works = st.works.filterNot { it.id == work.id }) }
+                    } else {
+                        onToast("Failed to remove from playlist")
+                    }
+                }
+                .onFailure { onToast("Error: ${it.localizedMessage}") }
+        }
+    }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaylistsScreen(
     onOpenWork: (Long, Boolean) -> Unit,
@@ -282,9 +300,13 @@ fun PlaylistsScreen(
                     }
                 }
 
-                Box(modifier = Modifier.fillMaxSize()) {
+                PullToRefreshBox(
+                    isRefreshing = state.isLoading && state.playlists.isNotEmpty(),
+                    onRefresh = { viewModel.loadPlaylists() },
+                    modifier = Modifier.fillMaxSize()
+                ) {
                     when {
-                        state.isLoading -> CircularProgressIndicator(color = palette.accent, modifier = Modifier.align(Alignment.Center))
+                        state.isLoading && state.playlists.isEmpty() -> CircularProgressIndicator(color = palette.accent, modifier = Modifier.align(Alignment.Center))
                         state.error != null -> Text(state.error ?: "", color = palette.textSecondary, modifier = Modifier.align(Alignment.Center).padding(20.dp))
                         else -> {
                             LazyColumn(
@@ -345,8 +367,12 @@ fun PlaylistsScreen(
                     )
                 }
 
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    if (state.isLoading) {
+                PullToRefreshBox(
+                    isRefreshing = state.isLoading && state.works.isNotEmpty(),
+                    onRefresh = { viewModel.selectPlaylist(selected, state.page) },
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                ) {
+                    if (state.isLoading && state.works.isEmpty()) {
                         CircularProgressIndicator(color = palette.accent, modifier = Modifier.align(Alignment.Center))
                     } else {
                         LazyVerticalGrid(
@@ -370,6 +396,9 @@ fun PlaylistsScreen(
                                     onClick = { onOpenWork(work.id, false) },
                                     onPlayAll = { viewModel.playAll(work, onToast) },
                                     onDownloadAll = { viewModel.downloadAll(work, onToast) },
+                                    onRemoveFromPlaylist = if (!selected.isSystem) {
+                                        { viewModel.removeFromPlaylist(selected, work, onToast) }
+                                    } else null,
                                     onToast = onToast
                                 )
                             }
