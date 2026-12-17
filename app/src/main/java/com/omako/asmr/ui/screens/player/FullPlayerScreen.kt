@@ -181,6 +181,27 @@ fun FullPlayerScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                IconButton(onClick = {
+                    if (!Settings.canDrawOverlays(context)) {
+                        val intent = Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                        context.startActivity(intent)
+                        onToast("Grant 'Display over other apps' permission")
+                    } else {
+                        val next = !config.floatingLyricsEnabled
+                        scope.launch { configRepository.update { it.copy(floatingLyricsEnabled = next) } }
+                        val svcIntent = Intent(context, FloatingLyricOverlayService::class.java)
+                        if (next) context.startService(svcIntent) else context.stopService(svcIntent)
+                    }
+                }) {
+                    Icon(
+                        Icons.Default.PictureInPictureAlt,
+                        contentDescription = "Floating Desktop Lyrics",
+                        tint = if (config.floatingLyricsEnabled) palette.accent else palette.textSecondary
+                    )
+                }
                 IconButton(onClick = { showSleepDialog = true }) {
                     Icon(
                         Icons.Default.Bedtime,

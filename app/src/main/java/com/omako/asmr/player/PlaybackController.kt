@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -503,6 +504,11 @@ class PlaybackController @Inject constructor(
         }
         runCatching {
             context.startService(Intent(context, PlaybackService::class.java))
+        }
+        if (lastConfig.floatingLyricsEnabled && Settings.canDrawOverlays(context)) {
+            runCatching {
+                context.startService(Intent(context, FloatingLyricOverlayService::class.java))
+            }
         }
     }
 }

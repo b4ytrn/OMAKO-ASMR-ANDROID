@@ -2,6 +2,7 @@ package com.omako.asmr.ui.screens.settings
 
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -522,6 +523,20 @@ fun SettingsScreen(
             }
             SettingsSwitch("Compatibility Audio Engine (ExoPlayer)", config.useCompatibilityAudioEngine) { v ->
                 viewModel.updateConfig { it.copy(useCompatibilityAudioEngine = v) }
+            }
+            SettingsSwitch("Floating Desktop Lyrics (Overlay)", config.floatingLyricsEnabled) { enabled ->
+                if (enabled && !Settings.canDrawOverlays(context)) {
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:${context.packageName}")
+                    )
+                    context.startActivity(intent)
+                    onToast("Grant 'Display over other apps' permission, then enable again")
+                } else {
+                    viewModel.updateConfig { it.copy(floatingLyricsEnabled = enabled) }
+                    val svcIntent = Intent(context, com.omako.asmr.player.FloatingLyricOverlayService::class.java)
+                    if (enabled) context.startService(svcIntent) else context.stopService(svcIntent)
+                }
             }
 
             HorizontalDivider(color = palette.border)
