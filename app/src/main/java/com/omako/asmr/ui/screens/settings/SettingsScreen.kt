@@ -520,6 +520,9 @@ fun SettingsScreen(
             SettingsSwitch("Translate File Tree by Default", config.translateTreeDefault) { v ->
                 viewModel.updateConfig { it.copy(translateTreeDefault = v) }
             }
+            SettingsSwitch("Compatibility Audio Engine (ExoPlayer)", config.useCompatibilityAudioEngine) { v ->
+                viewModel.updateConfig { it.copy(useCompatibilityAudioEngine = v) }
+            }
 
             HorizontalDivider(color = palette.border)
 

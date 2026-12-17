@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.lang.reflect.Proxy
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -34,11 +35,19 @@ class MpvAudioEngine @Inject constructor(
     private val initialized = AtomicBoolean(false)
     private val useFallbackExo = AtomicBoolean(false)
     private var observerProxy: MPVLib.EventObserver? = null
+    @Volatile
     private var currentFxState = AudioFxState()
+    @Volatile
     private var pendingStartPositionMs: Long = 0L
     private var exoPlayer: ExoPlayer? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var exoPollRunnable: Runnable? = null
+
+    // Dedicated single-thread executor for all JNI MPVLib calls so we never block the main thread
+    // and never re-enter MPVLib synchronously from inside the native mpv event callback thread.
+    private val mpvExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "omako-mpv-thread").apply { isDaemon = true }
+    }
 
     companion object {
         private const val MPV_EVENT_START_FILE = 6
@@ -46,14 +55,28 @@ class MpvAudioEngine @Inject constructor(
         private const val MPV_EVENT_FILE_LOADED = 8
     }
 
+    fun setForceCompatibilityEngine(forceExo: Boolean) {
+        if (forceExo && !useFallbackExo.getAndSet(true)) {
+            initFallbackExoPlayer()
+        }
+    }
+
     override fun initialize() {
         if (initialized.getAndSet(true)) return
+        mpvExecutor.execute {
+            initMpvInternal()
+        }
+    }
+
+    private fun initMpvInternal() {
+        if (useFallbackExo.get()) return
         try {
             MPVLib.create(context.applicationContext)
             MPVLib.setOptionString("config", "no")
             MPVLib.setOptionString("vo", "null")
             MPVLib.setOptionString("vid", "no")
-            MPVLib.setOptionString("ao", "audiotrack,opensles")
+            MPVLib.setOptionString("ao", "audiotrack")
+            MPVLib.setOptionString("sub-font-provider", "none")
             MPVLib.setOptionString("audio-pitch-correction", "yes")
             MPVLib.setOptionString("cache", "yes")
             MPVLib.setOptionString("demuxer-max-bytes", "67108864")
@@ -72,9 +95,17 @@ class MpvAudioEngine @Inject constructor(
             val proxy = Proxy.newProxyInstance(
                 MPVLib.EventObserver::class.java.classLoader,
                 arrayOf(MPVLib.EventObserver::class.java)
-            ) { _, method, args ->
+            ) { proxyInstance, method, args ->
+                if (method.declaringClass == Any::class.java) {
+                    return@newProxyInstance when (method.name) {
+                        "hashCode" -> System.identityHashCode(proxyInstance)
+                        "equals" -> proxyInstance === args?.getOrNull(0)
+                        "toString" -> "MpvEventObserverProxy"
+                        else -> null
+                    }
+                }
                 handleObserverInvocation(method.name, args)
-                null
+                Unit
             } as MPVLib.EventObserver
 
             observerProxy = proxy
@@ -82,7 +113,7 @@ class MpvAudioEngine @Inject constructor(
         } catch (t: Throwable) {
             useFallbackExo.set(true)
             initFallbackExoPlayer()
-            _snapshot.update { it.copy(errorMessage = "libmpv unavailable, using ExoPlayer fallback: ${t.message}") }
+            _snapshot.update { it.copy(errorMessage = "libmpv fallback: ${t.message}") }
         }
     }
 
@@ -141,10 +172,14 @@ class MpvAudioEngine @Inject constructor(
                     }
                     MPV_EVENT_FILE_LOADED -> {
                         _snapshot.update { it.copy(isBuffering = false, isEnded = false) }
-                        if (pendingStartPositionMs > 0L) {
-                            val sec = pendingStartPositionMs / 1000.0
-                            pendingStartPositionMs = 0L
-                            runCatching { MPVLib.command(arrayOf("seek", sec.toString(), "absolute")) }
+                        val seekTarget = pendingStartPositionMs
+                        pendingStartPositionMs = 0L
+                        if (seekTarget > 0L) {
+                            mpvExecutor.execute {
+                                runCatching {
+                                    MPVLib.command(arrayOf("seek", (seekTarget / 1000.0).toString(), "absolute"))
+                                }
+                            }
                         }
                         applyFx(currentFxState)
                     }
@@ -164,7 +199,6 @@ class MpvAudioEngine @Inject constructor(
             }
             "endFile" -> {
                 val reason = (args.getOrNull(0) as? Number)?.toInt() ?: 0
-                // reason == 0 is MPV_END_FILE_REASON_EOF
                 _snapshot.update {
                     it.copy(
                         isBuffering = false,
@@ -182,11 +216,8 @@ class MpvAudioEngine @Inject constructor(
         startPositionMs: Long,
         playWhenReady: Boolean
     ) {
-        if (!initialized.get()) initialize()
-
-        if (useFallbackExo.get()) {
-            loadFallbackExo(uriOrUrl, startPositionMs, playWhenReady)
-            return
+        if (!initialized.getAndSet(true)) {
+            mpvExecutor.execute { initMpvInternal() }
         }
 
         pendingStartPositionMs = startPositionMs.coerceAtLeast(0L)
@@ -201,83 +232,111 @@ class MpvAudioEngine @Inject constructor(
             )
         }
 
-        runCatching {
-            val ua = headers["User-Agent"] ?: AuthAndHostInterceptorFallback.DEFAULT_UA
-            MPVLib.setPropertyString("user-agent", ua)
-            headers["Referer"]?.let { MPVLib.setPropertyString("referrer", it) }
-
-            val extraHeaders = headers
-                .filterKeys { !it.equals("User-Agent", ignoreCase = true) && !it.equals("Referer", ignoreCase = true) }
-                .entries
-                .joinToString(",") { "${it.key}: ${it.value}" }
-            MPVLib.setPropertyString("http-header-fields", extraHeaders)
-            MPVLib.setPropertyBoolean("pause", !playWhenReady)
-
-            val resolvedSource = if (uriOrUrl.startsWith("file://")) {
-                Uri.parse(uriOrUrl).path ?: uriOrUrl
-            } else {
-                uriOrUrl
+        mpvExecutor.execute {
+            if (useFallbackExo.get()) {
+                loadFallbackExo(uriOrUrl, startPositionMs, playWhenReady)
+                return@execute
             }
-            MPVLib.command(arrayOf("loadfile", resolvedSource, "replace"))
-        }.onFailure { t ->
-            _snapshot.update { it.copy(isBuffering = false, errorMessage = t.message) }
+
+            runCatching {
+                val ua = headers["User-Agent"] ?: AuthAndHostInterceptorFallback.DEFAULT_UA
+                MPVLib.setPropertyString("user-agent", ua)
+                headers["Referer"]?.let { MPVLib.setPropertyString("referrer", it) }
+
+                val extraHeaders = headers
+                    .filterKeys { !it.equals("User-Agent", ignoreCase = true) && !it.equals("Referer", ignoreCase = true) }
+                    .entries
+                    .joinToString(",") { "${it.key}: ${it.value}" }
+                if (extraHeaders.isNotBlank()) {
+                    MPVLib.setPropertyString("http-header-fields", extraHeaders)
+                }
+                MPVLib.setPropertyBoolean("pause", !playWhenReady)
+
+                val resolvedSource = resolvePlayableSource(uriOrUrl)
+                MPVLib.command(arrayOf("loadfile", resolvedSource, "replace"))
+            }.onFailure { t ->
+                _snapshot.update { it.copy(isBuffering = false, errorMessage = t.message) }
+            }
+        }
+    }
+
+    private fun resolvePlayableSource(uriOrUrl: String): String {
+        return when {
+            uriOrUrl.startsWith("file://") -> Uri.parse(uriOrUrl).path ?: uriOrUrl
+            uriOrUrl.startsWith("content://") -> {
+                val pfd = context.contentResolver.openFileDescriptor(Uri.parse(uriOrUrl), "r")
+                if (pfd != null) {
+                    "fdclose://${pfd.detachFd()}"
+                } else {
+                    uriOrUrl
+                }
+            }
+            else -> uriOrUrl
         }
     }
 
     override fun play() {
-        if (useFallbackExo.get()) {
-            mainHandler.post { exoPlayer?.play() }
-            return
-        }
-        runCatching { MPVLib.setPropertyBoolean("pause", false) }
         _snapshot.update { it.copy(isPlaying = true, isEnded = false) }
+        mpvExecutor.execute {
+            if (useFallbackExo.get()) {
+                mainHandler.post { exoPlayer?.play() }
+                return@execute
+            }
+            runCatching { MPVLib.setPropertyBoolean("pause", false) }
+        }
     }
 
     override fun pause() {
-        if (useFallbackExo.get()) {
-            mainHandler.post { exoPlayer?.pause() }
-            return
-        }
-        runCatching { MPVLib.setPropertyBoolean("pause", true) }
         _snapshot.update { it.copy(isPlaying = false) }
+        mpvExecutor.execute {
+            if (useFallbackExo.get()) {
+                mainHandler.post { exoPlayer?.pause() }
+                return@execute
+            }
+            runCatching { MPVLib.setPropertyBoolean("pause", true) }
+        }
     }
 
     override fun stop() {
-        if (useFallbackExo.get()) {
-            mainHandler.post { exoPlayer?.stop() }
-            _snapshot.update { AudioEngineSnapshot() }
-            return
-        }
-        runCatching { MPVLib.command(arrayOf("stop")) }
         _snapshot.update { AudioEngineSnapshot() }
+        mpvExecutor.execute {
+            if (useFallbackExo.get()) {
+                mainHandler.post { exoPlayer?.stop() }
+                return@execute
+            }
+            runCatching { MPVLib.command(arrayOf("stop")) }
+        }
     }
 
     override fun seekTo(positionMs: Long) {
         val clamped = positionMs.coerceAtLeast(0L)
-        if (useFallbackExo.get()) {
-            mainHandler.post { exoPlayer?.seekTo(clamped) }
-            _snapshot.update { it.copy(positionMs = clamped, isEnded = false) }
-            return
-        }
-        val sec = clamped / 1000.0
-        runCatching { MPVLib.command(arrayOf("seek", sec.toString(), "absolute")) }
         _snapshot.update { it.copy(positionMs = clamped, isEnded = false) }
+        mpvExecutor.execute {
+            if (useFallbackExo.get()) {
+                mainHandler.post { exoPlayer?.seekTo(clamped) }
+                return@execute
+            }
+            val sec = clamped / 1000.0
+            runCatching { MPVLib.command(arrayOf("seek", sec.toString(), "absolute")) }
+        }
     }
 
     override fun applyFx(state: AudioFxState) {
         currentFxState = state
-        if (useFallbackExo.get()) {
-            mainHandler.post {
-                exoPlayer?.playbackParameters = PlaybackParameters(state.speed.coerceIn(0.75f, 1.35f))
-            }
-            return
-        }
         if (!initialized.get()) return
-        val sr = _snapshot.value.sampleRateHz
-        val afString = AudioFxChainBuilder.buildLavfiFilterString(state, sr)
-        runCatching {
-            MPVLib.setPropertyString("af", afString)
-            MPVLib.setPropertyDouble("speed", state.speed.coerceIn(0.75f, 1.35f).toDouble())
+        mpvExecutor.execute {
+            if (useFallbackExo.get()) {
+                mainHandler.post {
+                    exoPlayer?.playbackParameters = PlaybackParameters(state.speed.coerceIn(0.75f, 1.35f))
+                }
+                return@execute
+            }
+            val sr = _snapshot.value.sampleRateHz
+            val afString = AudioFxChainBuilder.buildLavfiFilterString(state, sr)
+            runCatching {
+                MPVLib.setPropertyString("af", afString)
+                MPVLib.setPropertyDouble("speed", state.speed.coerceIn(0.75f, 1.35f).toDouble())
+            }
         }
     }
 
@@ -286,10 +345,12 @@ class MpvAudioEngine @Inject constructor(
         exoPollRunnable?.let { mainHandler.removeCallbacks(it) }
         exoPlayer?.let { p -> mainHandler.post { p.release() } }
         exoPlayer = null
-        if (!useFallbackExo.get()) {
-            runCatching {
-                observerProxy?.let { MPVLib.removeObserver(it) }
-                MPVLib.destroy()
+        mpvExecutor.execute {
+            if (!useFallbackExo.get()) {
+                runCatching {
+                    observerProxy?.let { MPVLib.removeObserver(it) }
+                    MPVLib.destroy()
+                }
             }
         }
     }

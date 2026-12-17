@@ -277,22 +277,57 @@ private class OmakoMedia3Player(
         }
 
         val commands = Player.Commands.Builder()
-            .addAllCommands()
+            .addAll(
+                Player.COMMAND_PLAY_PAUSE,
+                Player.COMMAND_PREPARE,
+                Player.COMMAND_STOP,
+                Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+                Player.COMMAND_SEEK_TO_DEFAULT_POSITION,
+                Player.COMMAND_SEEK_BACK,
+                Player.COMMAND_SEEK_FORWARD,
+                Player.COMMAND_SEEK_TO_PREVIOUS,
+                Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                Player.COMMAND_SEEK_TO_NEXT,
+                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                Player.COMMAND_SEEK_TO_MEDIA_ITEM,
+                Player.COMMAND_SET_REPEAT_MODE,
+                Player.COMMAND_SET_SHUFFLE_MODE,
+                Player.COMMAND_SET_SPEED_AND_PITCH,
+                Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+                Player.COMMAND_GET_TIMELINE,
+                Player.COMMAND_GET_METADATA,
+                Player.COMMAND_GET_AUDIO_ATTRIBUTES,
+                Player.COMMAND_RELEASE
+            )
             .build()
+
+        val safePos = uiState.positionMs.coerceAtLeast(0L)
+        val safeBuf = maxOf(safePos, uiState.bufferedMs)
 
         return State.Builder()
             .setAvailableCommands(commands)
             .setAudioAttributes(audioAttrs)
             .setPlayWhenReady(uiState.isPlaying, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
             .setPlaybackState(playbackState)
+            .setIsLoading(uiState.isBuffering && playlistData.isNotEmpty())
             .setRepeatMode(repeatMode)
             .setShuffleModeEnabled(uiState.shuffleEnabled)
-            .setPlaybackParameters(PlaybackParameters(uiState.fxState.speed))
+            .setPlaybackParameters(PlaybackParameters(uiState.fxState.speed.coerceIn(0.75f, 1.35f)))
             .setPlaylist(playlistData)
             .setCurrentMediaItemIndex(currentIdx)
-            .setContentPositionMs(PositionSupplier.getConstant(uiState.positionMs))
-            .setContentBufferedPositionMs(PositionSupplier.getConstant(uiState.bufferedMs))
+            .setContentPositionMs(PositionSupplier.getConstant(safePos))
+            .setContentBufferedPositionMs(PositionSupplier.getConstant(safeBuf))
             .build()
+    }
+
+    override fun handlePrepare(): ListenableFuture<*> {
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleSetPlaybackParameters(playbackParameters: PlaybackParameters): ListenableFuture<*> {
+        val currentFx = uiState.fxState
+        controller.updateFxState(currentFx.copy(speed = playbackParameters.speed.coerceIn(0.75f, 1.35f)))
+        return Futures.immediateVoidFuture()
     }
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {

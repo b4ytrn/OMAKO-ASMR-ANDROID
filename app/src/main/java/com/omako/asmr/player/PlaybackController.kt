@@ -1,9 +1,12 @@
 package com.omako.asmr.player
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.core.content.ContextCompat
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import com.omako.asmr.core.config.AppConfig
 import com.omako.asmr.core.config.ConfigRepository
 import com.omako.asmr.core.config.HostNormalizer
@@ -97,6 +100,7 @@ class PlaybackController @Inject constructor(
     private var lastConfig: AppConfig = AppConfig()
     private val shuffleHistory = ArrayDeque<Int>()
     private var handlingAutoAdvance = false
+    private var mediaControllerFuture: ListenableFuture<MediaController>? = null
 
     init {
         appLockManager.onLockTriggered = { pause() }
@@ -106,6 +110,7 @@ class PlaybackController @Inject constructor(
                 val prevTarget = lastConfig.subtitleTranslateTarget
                 val prevOffset = lastConfig.subtitleOffsetMs
                 lastConfig = cfg
+                engine.setForceCompatibilityEngine(cfg.useCompatibilityAudioEngine)
                 val fx = cfg.toAudioFxState()
                 _state.update { it.copy(fxState = fx) }
                 engine.applyFx(fx)
@@ -490,8 +495,15 @@ class PlaybackController @Inject constructor(
     }
 
     private fun ensureServiceStarted() {
-        val intent = Intent(context, PlaybackService::class.java)
-        runCatching { ContextCompat.startForegroundService(context, intent) }
+        if (mediaControllerFuture == null) {
+            runCatching {
+                val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+                mediaControllerFuture = MediaController.Builder(context, token).buildAsync()
+            }
+        }
+        runCatching {
+            context.startService(Intent(context, PlaybackService::class.java))
+        }
     }
 }
 
