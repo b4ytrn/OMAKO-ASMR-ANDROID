@@ -69,7 +69,7 @@ data class CircleDto(
 
 @Serializable
 data class VaDto(
-    val id: Long = 0,
+    val id: JsonElement? = null,
     val name: String = ""
 )
 
@@ -85,6 +85,7 @@ data class WorkDto(
     val id: Long = 0,
     @SerialName("source_id") val sourceId: String? = null,
     val title: String = "",
+    val name: String? = null,
     @SerialName("circle_id") val circleId: Long? = null,
     @SerialName("circle_name") val circleName: String? = null,
     val circle: CircleDto? = null,
@@ -145,7 +146,7 @@ fun WorkDto.toDomain(host: String): WorkItem {
         rjCode = rj,
         title = title,
         circleId = circleId ?: circle?.id ?: 0L,
-        circleName = circleName ?: circle?.name.orEmpty(),
+        circleName = circleName ?: circle?.name ?: name.orEmpty(),
         releaseDate = release.orEmpty(),
         rating = parsedRating,
         reviewCount = reviewCount ?: 0,
@@ -156,7 +157,10 @@ fun WorkDto.toDomain(host: String): WorkItem {
         description = description.orEmpty(),
         mainCoverUrl = resolvedMain,
         samCoverUrl = resolvedSam,
-        vas = vas.map { VoiceActor(it.id, it.name) },
+        vas = vas.map {
+            val vaId = (it.id as? JsonPrimitive)?.contentOrNull.orEmpty()
+            VoiceActor(vaId, it.name)
+        },
         tags = tags.map { tag ->
             val enName = tag.i18n?.get("en-us")?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
                 ?: tag.i18n?.get("en")?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
@@ -234,15 +238,19 @@ fun PlaylistDto.toDomain(host: String): PlaylistItem {
 }
 
 fun formatSystemPlaylistName(name: String): Pair<String, Boolean> {
+    val upper = name.trim().uppercase()
     return when {
-        name == "__sys_playlist_liked__" -> "♥ Liked Works" to true
-        name == "__sys_playlist_marked__" -> "★ Marked Works" to true
-        name.startsWith("__sys_playlist_") && name.endsWith("__") -> {
-            val inner = name.removePrefix("__sys_playlist_").removeSuffix("__")
+        upper == "__SYS_PLAYLIST_LIKED__" || upper == "__SYS_PLAYLIST_LIKED" -> "♥ Liked Works" to true
+        upper == "__SYS_PLAYLIST_MARKED__" || upper == "__SYS_PLAYLIST_MARKED" -> "★ Marked Works" to true
+        upper.startsWith("__SYS_PLAYLIST_") -> {
+            val inner = name.trim()
+                .removePrefix("__sys_playlist_")
+                .removePrefix("__SYS_PLAYLIST_")
+                .removeSuffix("__")
                 .split('_', '-', ' ')
                 .filter { it.isNotBlank() }
                 .joinToString(" ") { part ->
-                    part.replaceFirstChar { ch -> ch.uppercase() }
+                    part.lowercase().replaceFirstChar { ch -> ch.uppercase() }
                 }
             "★ $inner" to true
         }

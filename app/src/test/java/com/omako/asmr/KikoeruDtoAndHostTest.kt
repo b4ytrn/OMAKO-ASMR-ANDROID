@@ -67,7 +67,8 @@ class KikoeruDtoAndHostTest {
                 {
                   "id": 123456,
                   "title": "Test ASMR Work",
-                  "circle": { "id": 10, "name": "TestCircle" },
+                  "name": "TestCircle",
+                  "vas": [{ "id": "2072e5eb-e1e1-5fbc-8af5-d118ef8c1d20", "name": "TestVA" }],
                   "rate_average_2dp": "4.85",
                   "dl_count": 500,
                   "has_subtitle": true
@@ -81,6 +82,8 @@ class KikoeruDtoAndHostTest {
         val item = parsed.works.first().toDomain("https://api.asmr-200.com")
         assertEquals("RJ123456", item.rjCode)
         assertEquals("TestCircle", item.circleName)
+        assertEquals("TestVA", item.vas.first().name)
+        assertEquals("2072e5eb-e1e1-5fbc-8af5-d118ef8c1d20", item.vas.first().id)
         assertEquals(4.85, item.rating, 0.001)
         assertTrue(item.hasSubtitle)
 
@@ -91,9 +94,11 @@ class KikoeruDtoAndHostTest {
     @Test
     fun systemPlaylistFormatting() {
         assertEquals("♥ Liked Works" to true, formatSystemPlaylistName("__sys_playlist_liked__"))
+        assertEquals("♥ Liked Works" to true, formatSystemPlaylistName("__SYS_PLAYLIST_LIKED"))
         assertEquals("★ Marked Works" to true, formatSystemPlaylistName("__sys_playlist_marked__"))
+        assertEquals("★ Marked Works" to true, formatSystemPlaylistName("__SYS_PLAYLIST_MARKED"))
         assertEquals("★ Sleep Favorites" to true, formatSystemPlaylistName("__sys_playlist_sleep_favorites__"))
-        val dto = PlaylistDto(name = "__sys_playlist_liked__").toDomain("https://api.asmr-200.com")
+        val dto = PlaylistDto(name = "__SYS_PLAYLIST_LIKED").toDomain("https://api.asmr-200.com")
         assertTrue(dto.isSystem)
         assertEquals("♥ Liked Works", dto.displayName)
     }

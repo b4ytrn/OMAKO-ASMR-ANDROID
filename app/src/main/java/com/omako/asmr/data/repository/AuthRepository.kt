@@ -76,6 +76,28 @@ class AuthRepository @Inject constructor(
         return AuthResult(true, username = resolvedName, message = "Signed in")
     }
 
+    suspend fun loginWithToken(rawToken: String): AuthResult {
+        val token = rawToken.trim().removePrefix("Bearer ").trim()
+        if (token.isBlank()) {
+            return AuthResult(false, message = "Token cannot be empty")
+        }
+        val resp = runCatching { api.authMe(basicOrBearerAuth = "Bearer $token") }.getOrElse { ex ->
+            return AuthResult(false, message = ex.localizedMessage ?: "Token check failed")
+        }
+        if (!resp.isSuccessful) {
+            return AuthResult(false, message = "HTTP ${resp.code()}: Invalid token")
+        }
+        val resolvedName = extractUsername(resp.body()) ?: "Authenticated"
+        configRepository.update {
+            it.copy(
+                username = resolvedName,
+                authToken = token,
+                serverCookie = ""
+            )
+        }
+        return AuthResult(true, username = resolvedName, message = "Signed in as $resolvedName")
+    }
+
     suspend fun verifySession(): Boolean {
         val cfg = configRepository.current()
         if (cfg.authToken.isBlank() && cfg.serverCookie.isBlank()) return false

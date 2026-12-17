@@ -56,12 +56,27 @@ class CatalogRepository @Inject constructor(
         val response = when {
             tagId != null -> api.getWorksByTag(tagId, params)
             !vaName.isNullOrBlank() -> {
-                val encodedVa = URLEncoder.encode(vaName.trim(), "UTF-8").replace("+", "%20")
-                api.getWorksByVa(encodedVa, params)
+                val vaQuery = "\$va:${vaName.trim()}\$"
+                val encodedVaQuery = URLEncoder.encode(vaQuery, "UTF-8").replace("+", "%20")
+                try {
+                    api.searchWorks(encodedVaQuery, params)
+                } catch (_: Throwable) {
+                    val encodedVa = URLEncoder.encode(vaName.trim(), "UTF-8").replace("+", "%20")
+                    api.getWorksByVa(encodedVa, params)
+                }
             }
             query.isNotBlank() -> {
-                val encodedQuery = URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20")
-                api.searchWorks(encodedQuery, params)
+                val cleanQuery = query.trim()
+                val encodedQuery = URLEncoder.encode(cleanQuery, "UTF-8").replace("+", "%20")
+                try {
+                    api.searchWorks(encodedQuery, params)
+                } catch (httpEx: retrofit2.HttpException) {
+                    if (httpEx.code() == 400 || httpEx.code() == 404) {
+                        api.searchWorksEmpty(query = cleanQuery, params = params)
+                    } else {
+                        throw httpEx
+                    }
+                }
             }
             else -> api.getWorks(params)
         }

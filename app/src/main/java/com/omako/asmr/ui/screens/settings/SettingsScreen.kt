@@ -132,6 +132,13 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun loginWithToken(token: String, onToast: (String) -> Unit) {
+        viewModelScope.launch {
+            val res = authRepository.loginWithToken(token)
+            onToast(res.message)
+        }
+    }
+
     fun logout(onToast: (String) -> Unit) {
         viewModelScope.launch {
             authRepository.logout()
@@ -184,6 +191,7 @@ fun SettingsScreen(
     var serverUrlInput by remember(config.serverUrl) { mutableStateOf(config.serverUrl) }
     var usernameInput by remember { mutableStateOf("") }
     var passwordInput by remember { mutableStateOf("") }
+    var jwtInput by remember { mutableStateOf("") }
     var showPinDialog by remember { mutableStateOf(false) }
     var pinInput by remember { mutableStateOf("") }
 
@@ -277,6 +285,32 @@ fun SettingsScreen(
                     }
                 ) { Text("Reset Default", color = palette.textPrimary) }
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(
+                    "asmr-200" to "https://api.asmr-200.com",
+                    "asmr-100" to "https://api.asmr-100.com",
+                    "asmr-300" to "https://api.asmr-300.com"
+                ).forEach { (label, mirrorUrl) ->
+                    val active = config.serverUrl.equals(mirrorUrl, ignoreCase = true)
+                    Surface(
+                        color = if (active) palette.accentDim else palette.bgSurface,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .border(1.dp, if (active) palette.accent else palette.border, RoundedCornerShape(8.dp))
+                            .clickable {
+                                serverUrlInput = mirrorUrl
+                                viewModel.saveServerUrl(mirrorUrl, onToast)
+                            }
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (active) palette.accent else palette.textSecondary,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
 
             if (config.authToken.isNotBlank() || config.serverCookie.isNotBlank()) {
                 Row(
@@ -319,6 +353,18 @@ fun SettingsScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.bgMain),
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Sign In") }
+
+                OutlinedTextField(
+                    value = jwtInput,
+                    onValueChange = { jwtInput = it },
+                    label = { Text("Or Paste JWT Token") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedButton(
+                    onClick = { viewModel.loginWithToken(jwtInput, onToast) },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Sign In with JWT", color = palette.accent) }
             }
 
             HorizontalDivider(color = palette.border)
