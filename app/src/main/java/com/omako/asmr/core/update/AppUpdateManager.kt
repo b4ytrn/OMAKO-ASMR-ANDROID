@@ -57,7 +57,7 @@ class AppUpdateManager @Inject constructor(
         const val GITHUB_REPO = "b4ytrn/OMAKO-ASMR-ANDROID"
         private const val NIGHTLY_API_URL =
             "https://api.github.com/repos/$GITHUB_REPO/releases/tags/nightly"
-        private val commitRegex = Regex("Commit:\\s*`?([0-9a-fA-F]{7,40})`?")
+        private val commitRegex = Regex("Commit:\\**\\s*`?([0-9a-fA-F]{7,40})`?")
 
         fun parseUpdateInfo(
             release: GitHubReleaseDto,
