@@ -202,7 +202,14 @@ class PlaybackController @Inject constructor(
         val queue = _state.value.queue
         if (index !in queue.indices) return
         saveHistoryImmediate()
-        _state.update { it.copy(currentIndex = index, lrcDocument = null, activeLyricIndex = -1) }
+        _state.update {
+            it.copy(
+                currentIndex = index,
+                lrcDocument = null,
+                activeLyricIndex = -1,
+                errorMessage = null
+            )
+        }
         loadAndPlayIndex(index, startPositionMs)
     }
 
@@ -215,6 +222,12 @@ class PlaybackController @Inject constructor(
     }
 
     fun play() {
+        val st = _state.value
+        val snap = engine.snapshot.value
+        if (snap.isEnded && st.currentIndex in st.queue.indices) {
+            playIndex(st.currentIndex, 0L)
+            return
+        }
         ensureServiceStarted()
         engine.play()
     }
@@ -249,8 +262,15 @@ class PlaybackController @Inject constructor(
     }
 
     fun seekTo(positionMs: Long) {
-        engine.seekTo(positionMs)
-        refreshActiveLyricIndex(positionMs)
+        val st = _state.value
+        val maxDur = st.durationMs
+        val clamped = if (maxDur > 0L) positionMs.coerceIn(0L, maxDur) else positionMs.coerceAtLeast(0L)
+        if (engine.snapshot.value.isEnded && st.currentIndex in st.queue.indices) {
+            playIndex(st.currentIndex, clamped)
+            return
+        }
+        engine.seekTo(clamped)
+        refreshActiveLyricIndex(clamped)
     }
 
     fun seekBySeconds(deltaSeconds: Int) {
@@ -468,7 +488,10 @@ class PlaybackController @Inject constructor(
             st.shuffleEnabled && st.queue.size > 1 -> next()
             st.currentIndex + 1 < st.queue.size -> playIndex(st.currentIndex + 1, 0L)
             st.loopMode == LoopMode.ALL -> playIndex(0, 0L)
-            else -> saveHistoryImmediate()
+            else -> {
+                _state.update { it.copy(isPlaying = false) }
+                saveHistoryImmediate()
+            }
         }
     }
 

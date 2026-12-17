@@ -43,6 +43,14 @@ data class DeletePlaylistRequestDto(
 )
 
 @Serializable
+data class EditPlaylistMetadataRequestDto(
+    val id: String,
+    val name: String,
+    val privacy: Int = 0,
+    val description: String = ""
+)
+
+@Serializable
 data class ModifyPlaylistWorksRequestDto(
     val id: String,
     val works: List<String>

@@ -164,11 +164,30 @@ class PlaybackService : MediaSessionService() {
         noisyReceiverRegistered = true
 
         serviceScope.launch {
+            var lastSyncKey = ""
+            var lastSyncedPosMs = -1L
             playbackController.state.collectLatest { st ->
                 if (st.isPlaying) {
                     requestAudioFocus()
                 }
-                bridgePlayer.syncFromController(st)
+                val syncKey = buildString {
+                    append(st.currentWork?.id).append('|')
+                    append(st.currentIndex).append('|')
+                    append(st.queue.size).append('|')
+                    append(st.isPlaying).append('|')
+                    append(st.isBuffering).append('|')
+                    append(st.durationMs).append('|')
+                    append(st.loopMode).append('|')
+                    append(st.shuffleEnabled).append('|')
+                    append(st.fxState.speed).append('|')
+                    append(st.activeLyricText)
+                }
+                val posDelta = kotlin.math.abs(st.positionMs - lastSyncedPosMs)
+                if (syncKey != lastSyncKey || posDelta >= 1000L) {
+                    lastSyncKey = syncKey
+                    lastSyncedPosMs = st.positionMs
+                    bridgePlayer.syncFromController(st)
+                }
             }
         }
 

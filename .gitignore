@@ -14,3 +14,4 @@ local.properties
 .DS_Store
 dist_android/
 app/release.keystore
+omako-release.jks

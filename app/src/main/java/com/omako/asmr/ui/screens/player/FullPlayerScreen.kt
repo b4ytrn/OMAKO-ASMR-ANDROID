@@ -1,9 +1,19 @@
 package com.omako.asmr.ui.screens.player
 
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,13 +50,11 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -62,6 +70,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -71,10 +80,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -91,6 +105,9 @@ import com.omako.asmr.player.LoopMode
 import com.omako.asmr.player.PlaybackController
 import com.omako.asmr.player.SleepTimerAction
 import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
 
 @Composable
 fun FullPlayerScreen(
@@ -110,6 +127,10 @@ fun FullPlayerScreen(
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Cover+Controls, 1 = Lyrics
     var showSleepDialog by remember { mutableStateOf(false) }
     var pendingOverlayEnable by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = true) {
+        onClose()
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -401,14 +422,6 @@ fun FullPlayerScreen(
                                         }
                                         Text(label, color = palette.accentDuo, fontSize = 11.sp)
                                     }
-                                    IconButton(onClick = toggleFloatingLyrics) {
-                                        Icon(
-                                            Icons.Default.PictureInPictureAlt,
-                                            contentDescription = "Floating Lyrics",
-                                            tint = if (config.floatingLyricsEnabled) palette.accent else palette.textSecondary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
                                 }
                             }
 
@@ -471,60 +484,63 @@ fun FullPlayerScreen(
                     .background(palette.bgSidebar.copy(alpha = 0.92f))
                     .padding(horizontal = 18.dp, vertical = 12.dp)
             ) {
+                playerState.errorMessage?.takeIf { it.isNotBlank() }?.let { errMsg ->
+                    Text(
+                        text = errMsg,
+                        color = palette.danger,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp),
+                        textAlign = TextAlign.Center
+                    )
+                }
+
                 var isDragging by remember { mutableStateOf(false) }
                 var dragPosMs by remember { mutableFloatStateOf(0f) }
 
                 val durMs = playerState.durationMs.coerceAtLeast(1L)
-                val sliderVal = if (isDragging) dragPosMs else playerState.positionMs.toFloat().coerceIn(0f, durMs.toFloat())
+                val activePosMs = if (isDragging) dragPosMs.toLong() else playerState.positionMs.coerceIn(0L, durMs)
+                val progressFrac = (activePosMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
                 val bufFrac = (playerState.bufferedMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
-
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    LinearProgressIndicator(
-                        progress = { bufFrac },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .align(Alignment.Center)
-                            .padding(horizontal = 8.dp)
-                            .height(2.dp),
-                        color = palette.textMuted.copy(alpha = 0.5f),
-                        trackColor = palette.border
-                    )
-                    Slider(
-                        value = sliderVal,
-                        onValueChange = {
-                            isDragging = true
-                            dragPosMs = it
-                        },
-                        onValueChangeFinished = {
-                            playbackController.seekTo(dragPosMs.toLong())
-                            isDragging = false
-                        },
-                        valueRange = 0f..durMs.toFloat(),
-                        colors = SliderDefaults.colors(
-                            thumbColor = palette.accent,
-                            activeTrackColor = palette.accent,
-                            inactiveTrackColor = Color.Transparent
-                        )
-                    )
+                val trackSeed = remember(work?.id, track?.relPath) {
+                    "${work?.id ?: 0}:${track?.relPath.orEmpty()}".hashCode()
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        LocalAudioDurationReader.formatDurationMs(sliderVal.toLong()),
-                        color = palette.textSecondary,
-                        fontSize = 11.sp
-                    )
-                    Text(
-                        LocalAudioDurationReader.formatDurationMs(playerState.durationMs),
-                        color = palette.textSecondary,
-                        fontSize = 11.sp
-                    )
-                }
+                WaveformAudioScrubber(
+                    progress = progressFrac,
+                    bufferedProgress = bufFrac,
+                    isPlaying = playerState.isPlaying && !playerState.isBuffering,
+                    isDragging = isDragging,
+                    trackSeed = trackSeed,
+                    currentTimeText = LocalAudioDurationReader.formatDurationMs(activePosMs),
+                    totalTimeText = LocalAudioDurationReader.formatDurationMs(playerState.durationMs),
+                    accentColor = palette.accent,
+                    bufferedColor = palette.textSecondary.copy(alpha = 0.50f),
+                    unplayedColor = palette.textMuted.copy(alpha = 0.35f),
+                    timeTextColor = palette.textSecondary,
+                    onScrubStart = { frac ->
+                        isDragging = true
+                        dragPosMs = frac * durMs.toFloat()
+                    },
+                    onScrubMove = { frac ->
+                        dragPosMs = frac * durMs.toFloat()
+                    },
+                    onScrubEnd = { frac ->
+                        val target = (frac * durMs.toFloat()).toLong().coerceIn(0L, durMs)
+                        playbackController.seekTo(target)
+                        isDragging = false
+                    },
+                    onScrubCancel = { isDragging = false },
+                    onTapSeek = { frac ->
+                        val target = (frac * durMs.toFloat()).toLong().coerceIn(0L, durMs)
+                        playbackController.seekTo(target)
+                    }
+                )
 
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -550,12 +566,20 @@ fun FullPlayerScreen(
                         modifier = Modifier.size(56.dp).clickable { playbackController.togglePlayPause() }
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                if (playerState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                contentDescription = "Play/Pause",
-                                tint = palette.bgMain,
-                                modifier = Modifier.size(32.dp)
-                            )
+                            if (playerState.isBuffering) {
+                                CircularProgressIndicator(
+                                    color = palette.bgMain,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            } else {
+                                Icon(
+                                    if (playerState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = "Play/Pause",
+                                    tint = palette.bgMain,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                            }
                         }
                     }
                     IconButton(onClick = { playbackController.seekBySeconds(config.seekStepSeconds) }) {
@@ -669,4 +693,192 @@ private fun SleepTimerDialog(
             }
         }
     )
+}
+
+@Composable
+private fun WaveformAudioScrubber(
+    progress: Float,
+    bufferedProgress: Float,
+    isPlaying: Boolean,
+    isDragging: Boolean,
+    trackSeed: Int,
+    currentTimeText: String,
+    totalTimeText: String,
+    accentColor: Color,
+    bufferedColor: Color,
+    unplayedColor: Color,
+    timeTextColor: Color,
+    onScrubStart: (Float) -> Unit,
+    onScrubMove: (Float) -> Unit,
+    onScrubEnd: (Float) -> Unit,
+    onScrubCancel: () -> Unit,
+    onTapSeek: (Float) -> Unit
+) {
+    val barCount = 64
+    val baseAmplitudes = remember(trackSeed) {
+        buildTrackWaveformAmplitudes(trackSeed, barCount)
+    }
+
+    val phase = if (isPlaying) {
+        val transition = rememberInfiniteTransition(label = "waveformPhase")
+        val anim by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1600, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "waveformTick"
+        )
+        anim
+    } else {
+        0f
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = currentTimeText,
+            color = if (isDragging) accentColor else timeTextColor,
+            fontSize = 11.sp,
+            fontWeight = if (isDragging) FontWeight.SemiBold else FontWeight.Normal,
+            style = TextStyle(fontFeatureSettings = "tnum")
+        )
+
+        var dragFraction by remember { mutableFloatStateOf(progress) }
+        val latestOnScrubStart by rememberUpdatedState(onScrubStart)
+        val latestOnScrubMove by rememberUpdatedState(onScrubMove)
+        val latestOnScrubEnd by rememberUpdatedState(onScrubEnd)
+        val latestOnScrubCancel by rememberUpdatedState(onScrubCancel)
+        val latestOnTapSeek by rememberUpdatedState(onTapSeek)
+
+        Canvas(
+            modifier = Modifier
+                .weight(1f)
+                .height(34.dp)
+                .pointerInput(trackSeed) {
+                    detectTapGestures { offset ->
+                        val w = size.width.coerceAtLeast(1)
+                        latestOnTapSeek((offset.x / w).coerceIn(0f, 1f))
+                    }
+                }
+                .pointerInput(trackSeed) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            val w = size.width.coerceAtLeast(1)
+                            dragFraction = (offset.x / w).coerceIn(0f, 1f)
+                            latestOnScrubStart(dragFraction)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            val w = size.width.coerceAtLeast(1)
+                            dragFraction = (change.position.x / w).coerceIn(0f, 1f)
+                            latestOnScrubMove(dragFraction)
+                        },
+                        onDragEnd = { latestOnScrubEnd(dragFraction) },
+                        onDragCancel = { latestOnScrubCancel() }
+                    )
+                }
+        ) {
+            val width = size.width
+            val height = size.height
+            if (width <= 0f || height <= 0f) return@Canvas
+
+            val endDotRadius = 2.dp.toPx()
+            val sideInset = endDotRadius * 2f + 3.dp.toPx()
+            val waveWidth = (width - sideInset * 2f).coerceAtLeast(1f)
+            val step = waveWidth / barCount
+            val barWidth = (step * 0.56f).coerceIn(1.6.dp.toPx(), 3.2.dp.toPx())
+            val minBarH = 2.6.dp.toPx()
+            val maxBarH = (height - 4.dp.toPx()).coerceAtLeast(minBarH)
+            val centerY = height / 2f
+
+            // Start & end accent/muted anchor dots matching modern player waveform style
+            drawCircle(
+                color = if (progress > 0f) accentColor else unplayedColor,
+                radius = endDotRadius,
+                center = Offset(endDotRadius, centerY)
+            )
+            drawCircle(
+                color = if (progress >= 0.995f) accentColor else unplayedColor,
+                radius = endDotRadius,
+                center = Offset(width - endDotRadius, centerY)
+            )
+
+            val corner = CornerRadius(barWidth / 2f, barWidth / 2f)
+            for (i in 0 until barCount) {
+                val barFrac = (i + 0.5f) / barCount
+                val baseAmp = baseAmplitudes[i]
+
+                // Dynamic audio-reactive pulse concentrated near the active playhead while playing
+                val distFromHead = abs(barFrac - progress)
+                val dynamicMod = if (isPlaying) {
+                    val proximity = (1f - (distFromHead / 0.18f)).coerceIn(0f, 1f)
+                    val wave = sin(phase + i * 0.65f) * 0.12f + sin(phase * 2f - i * 0.35f) * 0.08f
+                    val globalBreath = sin(phase + i * 0.22f) * 0.04f
+                    1f + (wave * (0.35f + 0.65f * proximity)) + globalBreath
+                } else {
+                    1f
+                }
+
+                val amp = (baseAmp * dynamicMod).coerceIn(0.08f, 1f)
+                val barH = (minBarH + (maxBarH - minBarH) * amp).coerceIn(minBarH, maxBarH)
+                val x = sideInset + i * step + (step - barWidth) / 2f
+                val topY = centerY - barH / 2f
+
+                val barColor = when {
+                    barFrac <= progress -> accentColor
+                    barFrac <= bufferedProgress -> bufferedColor
+                    else -> unplayedColor
+                }
+
+                drawRoundRect(
+                    color = barColor,
+                    topLeft = Offset(x, topY),
+                    size = Size(barWidth, barH),
+                    cornerRadius = corner
+                )
+            }
+        }
+
+        Text(
+            text = totalTimeText,
+            color = timeTextColor,
+            fontSize = 11.sp,
+            style = TextStyle(fontFeatureSettings = "tnum")
+        )
+    }
+}
+
+private fun buildTrackWaveformAmplitudes(seed: Int, count: Int): FloatArray {
+    var s = (seed.toLong() xor 0x5DEECE66DL)
+    fun nextRand(): Float {
+        s = (s * 25214903917L + 11L) and 0xFFFFFFFFFFFFL
+        return ((s ushr 16).toInt() and 0xFFFF) / 65535f
+    }
+
+    val p1 = nextRand() * 6.28f
+    val p2 = nextRand() * 6.28f
+    val p3 = nextRand() * 6.28f
+    val out = FloatArray(count)
+    for (i in 0 until count) {
+        val t = i.toFloat() / count.toFloat()
+        // Combine multi-frequency envelope + subtle jitter to create expressive quiet/loud sections
+        val envA = 0.5f + 0.5f * sin(t * 9.5f + p1)
+        val envB = 0.5f + 0.5f * sin(t * 21.0f + p2)
+        val envC = 0.5f + 0.5f * sin(t * 43.0f + p3)
+        val raw = (envA * 0.45f + envB * 0.30f + envC * 0.15f + nextRand() * 0.25f)
+        // Shape contrast so quiet gaps become small dots and active phrases rise smoothly
+        val shaped = (raw * raw * 1.15f).coerceIn(0.08f, 0.96f)
+        val edgeTaper = when {
+            t < 0.06f -> 0.5f + 0.5f * (t / 0.06f)
+            t > 0.94f -> 0.5f + 0.5f * ((1f - t) / 0.06f)
+            else -> 1f
+        }
+        out[i] = (shaped * edgeTaper).coerceIn(0.08f, 0.96f)
+    }
+    return out
 }

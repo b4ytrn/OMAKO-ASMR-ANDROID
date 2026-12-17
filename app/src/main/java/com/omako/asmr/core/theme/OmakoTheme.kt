@@ -262,8 +262,29 @@ object OmakoPalettes {
         textMuted = Color(0xFF686E7A)
     )
 
+    val amoled = OmakoPalette(
+        key = "amoled",
+        displayName = "True AMOLED (Pure Black)",
+        bgMain = Color(0xFF000000),
+        bgSidebar = Color(0xFF000000),
+        bgSurface = Color(0xFF08080A),
+        bgElevated = Color(0xFF111116),
+        bgHover = Color(0xFF1B1B22),
+        border = Color(0xFF23232C),
+        accent = Color(0xFF22D3EE),
+        accentDuo = Color(0xFFF472B6),
+        accentDim = Color(0xFF0E3A47),
+        danger = Color(0xFFFB7185),
+        success = Color(0xFF34D399),
+        warning = Color(0xFFFBBF24),
+        subtitle = Color(0xFFF472B6),
+        textPrimary = Color(0xFFFFFFFF),
+        textSecondary = Color(0xFFA1A1AA),
+        textMuted = Color(0xFF63636E)
+    )
+
     val all: List<OmakoPalette> = listOf(
-        midnight, oled, sakura, lavender, emerald, amber, crimson, ocean, nordic, sunset, mono
+        midnight, oled, amoled, sakura, lavender, emerald, amber, crimson, ocean, nordic, sunset, mono
     )
 
     fun byKey(key: String): OmakoPalette = all.firstOrNull { it.key == key } ?: midnight

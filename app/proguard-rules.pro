@@ -12,6 +12,21 @@
     *** Companion;
 }
 -keep,includedescriptorclasses class com.omako.asmr.domain.model.**$$serializer { *; }
+-keepclassmembers class com.omako.asmr.domain.model.** {
+    *** Companion;
+}
+-keep,includedescriptorclasses class com.omako.asmr.core.config.**$$serializer { *; }
+-keepclassmembers class com.omako.asmr.core.config.** {
+    *** Companion;
+}
+-keep,includedescriptorclasses class com.omako.asmr.core.update.**$$serializer { *; }
+-keepclassmembers class com.omako.asmr.core.update.** {
+    *** Companion;
+}
+-keep,includedescriptorclasses class com.omako.asmr.data.remote.**$$serializer { *; }
+-keepclassmembers class com.omako.asmr.data.remote.** {
+    *** Companion;
+}
 
 # libmpv JNI callbacks (called from C/C++ via JNI)
 -keep class dev.jdtech.mpv.** { *; }

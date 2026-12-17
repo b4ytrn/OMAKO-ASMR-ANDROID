@@ -116,7 +116,7 @@ class FloatingLyricOverlayService : Service() {
         val touchSlop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
 
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            computeFixedOverlayWidthPx(),
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
@@ -124,7 +124,7 @@ class FloatingLyricOverlayService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             x = 0
-            y = (dm.heightPixels * 0.12f).toInt()
+            y = dpInt(8f)
         }
         layoutParams = params
 
@@ -148,9 +148,9 @@ class FloatingLyricOverlayService : Service() {
             textSize = 14f
             maxLines = 4
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = computeMaxTextWidthPx()
             gravity = Gravity.CENTER
             setLineSpacing(dp(2f), 1.05f)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             text = "OMAKO ASMR"
         }
         lyricTextView = tv
@@ -302,7 +302,7 @@ class FloatingLyricOverlayService : Service() {
         super.onConfigurationChanged(newConfig)
         val container = rootContainer ?: return
         val params = layoutParams ?: return
-        lyricTextView?.maxWidth = computeMaxTextWidthPx()
+        params.width = computeFixedOverlayWidthPx()
         clampParamsToScreen(params, container)
         runCatching { windowManager?.updateViewLayout(container, params) }
     }
@@ -356,7 +356,7 @@ class FloatingLyricOverlayService : Service() {
     private fun clampParamsToScreen(params: WindowManager.LayoutParams, container: View) {
         val dm = resources.displayMetrics
         val halfScreen = dm.widthPixels / 2
-        val halfView = (container.width / 2).coerceAtLeast(dpInt(48f))
+        val halfView = (params.width.takeIf { it > 0 } ?: container.width) / 2
         val maxAbsX = (halfScreen - halfView).coerceAtLeast(0)
         params.x = params.x.coerceIn(-maxAbsX, maxAbsX)
 
@@ -365,8 +365,10 @@ class FloatingLyricOverlayService : Service() {
         params.y = params.y.coerceIn(0, maxY)
     }
 
-    private fun computeMaxTextWidthPx(): Int {
-        return (resources.displayMetrics.widthPixels * 0.72f).toInt().coerceAtLeast(dpInt(160f))
+    private fun computeFixedOverlayWidthPx(): Int {
+        val screenW = resources.displayMetrics.widthPixels
+        val minW = dpInt(240f).coerceAtMost(screenW)
+        return (screenW * 0.88f).toInt().coerceIn(minW, dpInt(420f))
     }
 
     private fun dp(value: Float): Float = value * resources.displayMetrics.density

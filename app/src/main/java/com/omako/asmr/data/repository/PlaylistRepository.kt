@@ -6,6 +6,7 @@ import com.omako.asmr.core.storage.FilenameSanitizer
 import com.omako.asmr.data.remote.KikoeruApi
 import com.omako.asmr.data.remote.dto.CreatePlaylistRequestDto
 import com.omako.asmr.data.remote.dto.DeletePlaylistRequestDto
+import com.omako.asmr.data.remote.dto.EditPlaylistMetadataRequestDto
 import com.omako.asmr.data.remote.dto.ModifyPlaylistWorksRequestDto
 import com.omako.asmr.data.remote.dto.toDomain
 import com.omako.asmr.domain.model.PlaylistItem
@@ -53,10 +54,42 @@ class PlaylistRepository @Inject constructor(
         return resp.isSuccessful
     }
 
+    suspend fun updatePlaylist(
+        playlistId: String,
+        name: String,
+        privacy: Int,
+        description: String = ""
+    ): Boolean {
+        val body = EditPlaylistMetadataRequestDto(
+            id = playlistId,
+            name = name.trim(),
+            privacy = privacy.coerceIn(0, 2),
+            description = description.trim()
+        )
+        val primary = api.editPlaylistMetadata(body)
+        if (primary.isSuccessful) return true
+        if (primary.code() == 404 || primary.code() == 405) {
+            return api.updatePlaylistFallback(body).isSuccessful
+        }
+        return false
+    }
+
     suspend fun addWorkToPlaylist(playlistId: String, work: WorkItem): Boolean {
         val rjCode = FilenameSanitizer.formatRjCode(work.id, work.rjCode)
+        return addWorkCodesToPlaylist(playlistId, listOf(rjCode))
+    }
+
+    suspend fun addWorkByInputToPlaylist(playlistId: String, rawWorkInput: String): Boolean {
+        val trimmed = rawWorkInput.trim().uppercase()
+        if (trimmed.isBlank()) return false
+        val numericId = trimmed.removePrefix("RJ").toLongOrNull() ?: return false
+        val rjCode = FilenameSanitizer.formatRjCode(numericId, if (trimmed.startsWith("RJ")) trimmed else null)
+        return addWorkCodesToPlaylist(playlistId, listOf(rjCode))
+    }
+
+    private suspend fun addWorkCodesToPlaylist(playlistId: String, works: List<String>): Boolean {
         val resp = api.addWorksToPlaylist(
-            ModifyPlaylistWorksRequestDto(id = playlistId, works = listOf(rjCode))
+            ModifyPlaylistWorksRequestDto(id = playlistId, works = works)
         )
         return resp.isSuccessful
     }

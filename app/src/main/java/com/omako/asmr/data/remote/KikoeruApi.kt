@@ -2,6 +2,7 @@ package com.omako.asmr.data.remote
 
 import com.omako.asmr.data.remote.dto.CreatePlaylistRequestDto
 import com.omako.asmr.data.remote.dto.DeletePlaylistRequestDto
+import com.omako.asmr.data.remote.dto.EditPlaylistMetadataRequestDto
 import com.omako.asmr.data.remote.dto.LoginRequestDto
 import com.omako.asmr.data.remote.dto.ModifyPlaylistWorksRequestDto
 import com.omako.asmr.data.remote.dto.PlaylistsResponseDto
@@ -97,6 +98,16 @@ interface KikoeruApi {
     @POST("api/playlist/delete-playlist")
     suspend fun deletePlaylist(
         @Body body: DeletePlaylistRequestDto
+    ): Response<JsonElement>
+
+    @POST("api/playlist/edit-playlist-metadata")
+    suspend fun editPlaylistMetadata(
+        @Body body: EditPlaylistMetadataRequestDto
+    ): Response<JsonElement>
+
+    @POST("api/playlist/update-playlist")
+    suspend fun updatePlaylistFallback(
+        @Body body: EditPlaylistMetadataRequestDto
     ): Response<JsonElement>
 
     @POST("api/playlist/add-works-to-playlist")

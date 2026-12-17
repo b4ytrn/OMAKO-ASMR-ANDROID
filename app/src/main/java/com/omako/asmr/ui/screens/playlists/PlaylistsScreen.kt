@@ -1,5 +1,6 @@
 package com.omako.asmr.ui.screens.playlists
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AlertDialog
@@ -181,7 +183,57 @@ class PlaylistsViewModel @Inject constructor(
             runCatching { playlistRepository.deletePlaylist(playlist.id) }
                 .onSuccess { ok ->
                     onToast(if (ok) "Playlist deleted" else "Failed to delete playlist")
-                    if (ok) loadPlaylists()
+                    if (ok) {
+                        if (_uiState.value.selectedPlaylist?.id == playlist.id) {
+                            backToList()
+                        }
+                        loadPlaylists()
+                    }
+                }
+                .onFailure { onToast("Error: ${it.localizedMessage}") }
+        }
+    }
+
+    fun updatePlaylist(
+        playlist: PlaylistItem,
+        name: String,
+        privacy: Int,
+        description: String,
+        onToast: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            runCatching { playlistRepository.updatePlaylist(playlist.id, name, privacy, description) }
+                .onSuccess { ok ->
+                    onToast(if (ok) "Playlist updated" else "Failed to update playlist")
+                    if (ok) {
+                        _uiState.update { st ->
+                            val updatedSelected = if (st.selectedPlaylist?.id == playlist.id) {
+                                st.selectedPlaylist.copy(
+                                    name = name.trim(),
+                                    displayName = name.trim(),
+                                    privacy = privacy.coerceIn(0, 2),
+                                    description = description.trim()
+                                )
+                            } else st.selectedPlaylist
+                            st.copy(selectedPlaylist = updatedSelected)
+                        }
+                        loadPlaylists()
+                    }
+                }
+                .onFailure { onToast("Error: ${it.localizedMessage}") }
+        }
+    }
+
+    fun addWorkByRjCode(playlist: PlaylistItem, rawCode: String, onToast: (String) -> Unit) {
+        viewModelScope.launch {
+            runCatching { playlistRepository.addWorkByInputToPlaylist(playlist.id, rawCode) }
+                .onSuccess { ok ->
+                    if (ok) {
+                        onToast("Added to ${playlist.displayName}")
+                        selectPlaylist(playlist, _uiState.value.page)
+                    } else {
+                        onToast("Invalid RJ code or failed to add")
+                    }
                 }
                 .onFailure { onToast("Error: ${it.localizedMessage}") }
         }
@@ -242,40 +294,93 @@ fun PlaylistsScreen(
     val config by viewModel.configFlow.collectAsState(initial = com.omako.asmr.core.config.AppConfig())
 
     var showCreateDialog by remember { mutableStateOf(false) }
-    var newName by remember { mutableStateOf("") }
-    var newDesc by remember { mutableStateOf("") }
-    var newPrivacy by remember { mutableIntStateOf(0) }
+    var editingPlaylist by remember { mutableStateOf<PlaylistItem?>(null) }
+    var deletingPlaylist by remember { mutableStateOf<PlaylistItem?>(null) }
+    var showAddWorkDialog by remember { mutableStateOf(false) }
+    var rjCodeInput by remember { mutableStateOf("") }
+
+    BackHandler(enabled = state.selectedPlaylist != null) {
+        viewModel.backToList()
+    }
 
     if (showCreateDialog) {
+        PlaylistEditorDialog(
+            dialogTitle = "Create Playlist",
+            confirmLabel = "Create",
+            initialName = "",
+            initialDescription = "",
+            initialPrivacy = 0,
+            onDismiss = { showCreateDialog = false },
+            onConfirm = { name, privacy, desc ->
+                viewModel.createPlaylist(name, privacy, desc, onToast)
+                showCreateDialog = false
+            }
+        )
+    }
+
+    editingPlaylist?.let { target ->
+        PlaylistEditorDialog(
+            dialogTitle = "Edit Playlist",
+            confirmLabel = "Save",
+            initialName = target.displayName,
+            initialDescription = target.description,
+            initialPrivacy = target.privacy,
+            onDismiss = { editingPlaylist = null },
+            onConfirm = { name, privacy, desc ->
+                viewModel.updatePlaylist(target, name, privacy, desc, onToast)
+                editingPlaylist = null
+            }
+        )
+    }
+
+    deletingPlaylist?.let { target ->
         AlertDialog(
-            onDismissRequest = { showCreateDialog = false },
+            onDismissRequest = { deletingPlaylist = null },
             containerColor = palette.bgElevated,
-            title = { Text("Create Playlist", color = palette.textPrimary) },
+            title = { Text("Delete Playlist?", color = palette.textPrimary) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = newName, onValueChange = { newName = it }, label = { Text("Name") }, singleLine = true)
-                    OutlinedTextField(value = newDesc, onValueChange = { newDesc = it }, label = { Text("Description") })
-                    val options = listOf(0 to "Private", 1 to "Unlisted", 2 to "Public")
-                    options.forEach { (code, label) ->
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { newPrivacy = code }) {
-                            RadioButton(selected = newPrivacy == code, onClick = { newPrivacy = code })
-                            Text(label, color = palette.textPrimary)
-                        }
-                    }
-                }
+                Text(
+                    "Delete \"${target.displayName}\"? This removes the playlist on the server.",
+                    color = palette.textSecondary
+                )
             },
             confirmButton = {
                 TextButton(onClick = {
-                    if (newName.isNotBlank()) {
-                        viewModel.createPlaylist(newName, newPrivacy, newDesc, onToast)
-                        newName = ""
-                        newDesc = ""
-                        showCreateDialog = false
-                    }
-                }) { Text("Create", color = palette.accent) }
+                    viewModel.deletePlaylist(target, onToast)
+                    deletingPlaylist = null
+                }) { Text("Delete", color = palette.danger) }
             },
             dismissButton = {
-                TextButton(onClick = { showCreateDialog = false }) { Text("Cancel", color = palette.textSecondary) }
+                TextButton(onClick = { deletingPlaylist = null }) { Text("Cancel", color = palette.textSecondary) }
+            }
+        )
+    }
+
+    if (showAddWorkDialog && state.selectedPlaylist != null) {
+        val selected = state.selectedPlaylist!!
+        AlertDialog(
+            onDismissRequest = { showAddWorkDialog = false },
+            containerColor = palette.bgElevated,
+            title = { Text("Add Work to Playlist", color = palette.textPrimary) },
+            text = {
+                OutlinedTextField(
+                    value = rjCodeInput,
+                    onValueChange = { rjCodeInput = it },
+                    label = { Text("RJ Code or Work ID (e.g. RJ123456)") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (rjCodeInput.isNotBlank()) {
+                        viewModel.addWorkByRjCode(selected, rjCodeInput, onToast)
+                        rjCodeInput = ""
+                        showAddWorkDialog = false
+                    }
+                }) { Text("Add", color = palette.accent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddWorkDialog = false }) { Text("Cancel", color = palette.textSecondary) }
             }
         )
     }
@@ -334,14 +439,30 @@ fun PlaylistsScreen(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(pl.displayName, color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                            val privacyLabel = when (pl.privacy) {
+                                                1 -> "Unlisted"
+                                                2 -> "Public"
+                                                else -> "Private"
+                                            }
                                             Text(
-                                                text = "${pl.worksCount} works",
+                                                text = if (pl.isSystem) "${pl.worksCount} works" else "${pl.worksCount} works • $privacyLabel",
                                                 color = palette.textSecondary,
                                                 fontSize = 12.sp
                                             )
+                                            if (pl.description.isNotBlank()) {
+                                                Text(
+                                                    text = pl.description,
+                                                    color = palette.textMuted,
+                                                    fontSize = 11.sp,
+                                                    maxLines = 1
+                                                )
+                                            }
                                         }
                                         if (!pl.isSystem) {
-                                            IconButton(onClick = { viewModel.deletePlaylist(pl, onToast) }) {
+                                            IconButton(onClick = { editingPlaylist = pl }) {
+                                                Icon(Icons.Default.Edit, contentDescription = "Edit", tint = palette.accent)
+                                            }
+                                            IconButton(onClick = { deletingPlaylist = pl }) {
                                                 Icon(Icons.Default.Delete, contentDescription = "Delete", tint = palette.danger)
                                             }
                                         }
@@ -361,6 +482,14 @@ fun PlaylistsScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = palette.textPrimary)
                     }
                     Text(selected.displayName, color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    if (!selected.isSystem) {
+                        IconButton(onClick = { showAddWorkDialog = true }) {
+                            Icon(Icons.Default.Add, contentDescription = "Add Work", tint = palette.accent)
+                        }
+                        IconButton(onClick = { editingPlaylist = selected }) {
+                            Icon(Icons.Default.Edit, contentDescription = "Edit Playlist", tint = palette.textSecondary)
+                        }
+                    }
                     FilterChip(
                         selected = state.translateTitles,
                         onClick = { viewModel.toggleTranslateTitles() },
@@ -431,4 +560,63 @@ fun PlaylistsScreen(
             }
         }
     }
+}
+
+@Composable
+private fun PlaylistEditorDialog(
+    dialogTitle: String,
+    confirmLabel: String,
+    initialName: String,
+    initialDescription: String,
+    initialPrivacy: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (name: String, privacy: Int, description: String) -> Unit
+) {
+    val palette = LocalOmakoPalette.current
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    var desc by remember(initialDescription) { mutableStateOf(initialDescription) }
+    var privacy by remember(initialPrivacy) { mutableIntStateOf(initialPrivacy) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.bgElevated,
+        title = { Text(dialogTitle, color = palette.textPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Name") },
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = desc,
+                    onValueChange = { desc = it },
+                    label = { Text("Description") }
+                )
+                val options = listOf(0 to "Private", 1 to "Unlisted", 2 to "Public")
+                options.forEach { (code, label) ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { privacy = code }
+                    ) {
+                        RadioButton(selected = privacy == code, onClick = { privacy = code })
+                        Text(label, color = palette.textPrimary)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (name.isNotBlank()) {
+                    onConfirm(name, privacy, desc)
+                }
+            }) { Text(confirmLabel, color = palette.accent) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = palette.textSecondary) }
+        }
+    )
 }

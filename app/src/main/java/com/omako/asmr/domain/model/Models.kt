@@ -83,6 +83,7 @@ data class PlaylistItem(
     val coverUrl: String? = null
 )
 
+@Serializable
 data class PlaybackHistoryItem(
     val workId: Long,
     val rjCode: String,

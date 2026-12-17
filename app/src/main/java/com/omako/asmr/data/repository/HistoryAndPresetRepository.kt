@@ -8,6 +8,7 @@ import com.omako.asmr.domain.model.AudioFxPreset
 import com.omako.asmr.domain.model.AudioFxState
 import com.omako.asmr.domain.model.PlaybackHistoryItem
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -21,6 +22,17 @@ class HistoryRepository @Inject constructor(
 ) {
     fun observeHistory(): Flow<List<PlaybackHistoryItem>> = historyDao.observeAll().map { list ->
         list.map { it.toDomain() }
+    }
+
+    suspend fun getAllHistory(): List<PlaybackHistoryItem> = historyDao.observeAll().first().map { it.toDomain() }
+
+    suspend fun restoreHistory(items: List<PlaybackHistoryItem>) {
+        items.forEach { item ->
+            val existing = historyDao.getByWorkId(item.workId)
+            if (existing == null || item.playedAt >= existing.playedAt) {
+                saveProgress(item)
+            }
+        }
     }
 
     suspend fun getByWorkId(workId: Long): PlaybackHistoryItem? = historyDao.getByWorkId(workId)?.toDomain()
@@ -111,6 +123,34 @@ class FxPresetRepository @Inject constructor(
                 updatedAt = System.currentTimeMillis()
             )
         )
+    }
+
+    suspend fun getAllCustomPresets(): List<AudioFxPreset> {
+        return dao.observeAll().first().mapNotNull { entity ->
+            val state = runCatching { json.decodeFromString<AudioFxState>(entity.stateJson) }.getOrNull()
+                ?: return@mapNotNull null
+            AudioFxPreset(
+                key = entity.key,
+                displayName = entity.displayName,
+                isBuiltIn = false,
+                state = state.copy(presetKey = entity.key)
+            )
+        }
+    }
+
+    suspend fun restoreCustomPresets(presets: List<Pair<String, Pair<String, AudioFxState>>>) {
+        val now = System.currentTimeMillis()
+        presets.forEach { (key, nameAndState) ->
+            val (name, state) = nameAndState
+            dao.upsert(
+                AudioFxPresetEntity(
+                    key = key,
+                    displayName = name.trim().ifBlank { "Custom Preset" },
+                    stateJson = json.encodeToString(state.copy(presetKey = key)),
+                    updatedAt = now
+                )
+            )
+        }
     }
 
     suspend fun deleteCustomPreset(key: String) = dao.deleteByKey(key)

@@ -71,6 +71,7 @@ import androidx.lifecycle.viewModelScope
 import com.omako.asmr.BuildConfig
 import com.omako.asmr.core.config.AppConfig
 import com.omako.asmr.core.config.ConfigRepository
+import com.omako.asmr.core.config.CustomFxPresetBackup
 import com.omako.asmr.core.security.AppLockManager
 import com.omako.asmr.core.storage.StoragePathResolver
 import com.omako.asmr.core.theme.LocalOmakoPalette
@@ -78,6 +79,8 @@ import com.omako.asmr.core.theme.OmakoPalettes
 import com.omako.asmr.core.update.AppUpdateInfo
 import com.omako.asmr.core.update.AppUpdateManager
 import com.omako.asmr.data.repository.AuthRepository
+import com.omako.asmr.data.repository.FxPresetRepository
+import com.omako.asmr.data.repository.HistoryRepository
 import com.omako.asmr.data.repository.OfflineScannerRepository
 import com.omako.asmr.player.FloatingLyricOverlayService
 import com.omako.asmr.player.PlaybackController
@@ -106,7 +109,9 @@ class SettingsViewModel @Inject constructor(
     private val storagePathResolver: StoragePathResolver,
     private val offlineScannerRepository: OfflineScannerRepository,
     private val appUpdateManager: AppUpdateManager,
-    private val playbackController: PlaybackController
+    private val playbackController: PlaybackController,
+    private val fxPresetRepository: FxPresetRepository,
+    private val historyRepository: HistoryRepository
 ) : ViewModel() {
 
     val configFlow = configRepository.configFlow
@@ -177,6 +182,62 @@ class SettingsViewModel @Inject constructor(
 
     fun setFloatingLyricsEnabled(enabled: Boolean) {
         viewModelScope.launch { playbackController.setFloatingLyricsEnabled(enabled) }
+    }
+
+    fun exportConfigBackup(
+        uri: Uri,
+        contentResolver: android.content.ContentResolver,
+        onToast: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                val presets = fxPresetRepository.getAllCustomPresets().map {
+                    CustomFxPresetBackup(key = it.key, displayName = it.displayName, state = it.state)
+                }
+                val history = historyRepository.getAllHistory()
+                val jsonText = configRepository.exportBackupJson(presets, history)
+                contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                    out.write(jsonText.toByteArray(Charsets.UTF_8))
+                } ?: throw IllegalStateException("Cannot write backup file")
+            }.onSuccess {
+                onToast("Config backup exported")
+            }.onFailure { err ->
+                onToast("Export failed: ${err.localizedMessage}")
+            }
+        }
+    }
+
+    fun importConfigBackup(
+        uri: Uri,
+        contentResolver: android.content.ContentResolver,
+        onToast: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                val raw = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: throw IllegalStateException("Cannot read backup file")
+                val backup = configRepository.parseBackupJson(raw)
+                // Persisted SAF URI grants do not survive uninstall/reinstall; clear stale URI if ungranted
+                val persistedUris = contentResolver.persistedUriPermissions
+                    .filter { it.isReadPermission && it.isWritePermission }
+                    .map { it.uri.toString() }
+                    .toSet()
+                val safeTreeUri = backup.config.downloadsTreeUri.takeIf { it.isNotBlank() && it in persistedUris }.orEmpty()
+                val safeConfig = backup.config.copy(
+                    downloadsTreeUri = safeTreeUri,
+                    floatingLyricsEnabled = false
+                )
+                configRepository.restoreConfig(safeConfig)
+                fxPresetRepository.restoreCustomPresets(
+                    backup.customPresets.map { it.key to (it.displayName to it.state) }
+                )
+                historyRepository.restoreHistory(backup.playbackHistory)
+            }.onSuccess {
+                onToast("Config, FX presets & history restored")
+            }.onFailure { err ->
+                onToast("Import failed: ${err.localizedMessage}")
+            }
+        }
     }
 
     fun setDownloadsTreeUri(uriStr: String) {
@@ -296,6 +357,22 @@ fun SettingsScreen(
             }
             viewModel.setDownloadsTreeUri(uri.toString())
             onToast("Downloads folder updated")
+        }
+    }
+
+    val exportConfigLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            viewModel.exportConfigBackup(uri, context.contentResolver, onToast)
+        }
+    }
+
+    val importConfigLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            viewModel.importConfigBackup(uri, context.contentResolver, onToast)
         }
     }
 
@@ -458,8 +535,8 @@ fun SettingsScreen(
 
             HorizontalDivider(color = palette.border)
 
-            // Appearance: 11 Dark Themes
-            SectionHeader("Theme (11 Dark Palettes)")
+            // Appearance: Dark Themes
+            SectionHeader("Theme (${OmakoPalettes.all.size} Dark Palettes)")
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OmakoPalettes.all.chunked(2).forEach { pair ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -651,6 +728,31 @@ fun SettingsScreen(
                 }
                 SettingsSwitch("Pause Playback on Lock", config.pauseOnLock) { v ->
                     viewModel.updateConfig { it.copy(pauseOnLock = v) }
+                }
+            }
+
+            HorizontalDivider(color = palette.border)
+
+            // Config Backup & Restore (survives uninstall / reinstall)
+            SectionHeader("Config Backup & Restore")
+            Text(
+                text = "Android erases internal app storage on uninstall. Export a JSON backup to restore your server, login, theme, FX presets, and playback history after reinstalling.",
+                color = palette.textSecondary,
+                fontSize = 12.sp
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { exportConfigLauncher.launch("omako-asmr-backup.json") },
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.bgElevated, contentColor = palette.accent),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Export Config", fontSize = 12.sp)
+                }
+                OutlinedButton(
+                    onClick = { importConfigLauncher.launch(arrayOf("application/json", "*/*")) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Import Config", color = palette.textPrimary, fontSize = 12.sp)
                 }
             }
 

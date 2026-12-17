@@ -10,6 +10,8 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.omako.asmr.domain.model.AudioFxState
+import com.omako.asmr.domain.model.PlaybackHistoryItem
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -104,11 +106,30 @@ object HostNormalizer {
     }
 }
 
+@Serializable
+data class CustomFxPresetBackup(
+    val key: String,
+    val displayName: String,
+    val state: AudioFxState
+)
+
+@Serializable
+data class OmakoConfigBackup(
+    val version: Int = 1,
+    val exportedAt: Long = 0L,
+    val config: AppConfig,
+    val customPresets: List<CustomFxPresetBackup> = emptyList(),
+    val playbackHistory: List<PlaybackHistoryItem> = emptyList()
+)
+
 @Singleton
 class ConfigRepository @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        prettyPrint = true
+    }
 
     private object Keys {
         val serverUrl = stringPreferencesKey("server_url")
@@ -271,5 +292,27 @@ class ConfigRepository @Inject constructor(
             val updated = listOf(clean) + cfg.searchHistory.filterNot { it.equals(clean, ignoreCase = true) }
             cfg.copy(searchHistory = updated.take(20))
         }
+    }
+
+    suspend fun exportBackupJson(
+        customPresets: List<CustomFxPresetBackup>,
+        playbackHistory: List<PlaybackHistoryItem> = emptyList()
+    ): String {
+        val payload = OmakoConfigBackup(
+            version = 1,
+            exportedAt = System.currentTimeMillis(),
+            config = current(),
+            customPresets = customPresets,
+            playbackHistory = playbackHistory
+        )
+        return json.encodeToString(payload)
+    }
+
+    fun parseBackupJson(rawJson: String): OmakoConfigBackup {
+        return json.decodeFromString<OmakoConfigBackup>(rawJson)
+    }
+
+    suspend fun restoreConfig(restored: AppConfig) {
+        update { restored }
     }
 }

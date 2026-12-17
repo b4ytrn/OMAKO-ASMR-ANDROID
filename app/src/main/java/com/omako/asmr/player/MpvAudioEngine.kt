@@ -10,7 +10,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.omako.asmr.domain.model.AudioFxState
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.jdtech.mpv.MPVLib
@@ -34,6 +37,8 @@ class MpvAudioEngine @Inject constructor(
 
     private val initialized = AtomicBoolean(false)
     private val useFallbackExo = AtomicBoolean(false)
+    private val suppressEndUntilStartFile = AtomicBoolean(false)
+    private val hasActiveFile = AtomicBoolean(false)
     private var observerProxy: MPVLib.EventObserver? = null
     @Volatile
     private var currentFxState = AudioFxState()
@@ -118,6 +123,7 @@ class MpvAudioEngine @Inject constructor(
 
             observerProxy = proxy
             MPVLib.addObserver(proxy)
+            applyFx(currentFxState)
         } catch (t: Throwable) {
             useFallbackExo.set(true)
             initFallbackExoPlayer()
@@ -176,13 +182,17 @@ class MpvAudioEngine @Inject constructor(
                 val eventId = (args.getOrNull(0) as? Number)?.toInt() ?: return
                 when (eventId) {
                     MPV_EVENT_START_FILE -> {
+                        suppressEndUntilStartFile.set(false)
+                        hasActiveFile.set(true)
                         _snapshot.update { it.copy(isBuffering = true, isEnded = false, errorMessage = null) }
                     }
                     MPV_EVENT_FILE_LOADED -> {
+                        suppressEndUntilStartFile.set(false)
+                        hasActiveFile.set(true)
                         _snapshot.update { it.copy(isBuffering = false, isEnded = false) }
                         val seekTarget = pendingStartPositionMs
                         pendingStartPositionMs = 0L
-                        if (seekTarget > 0L) {
+                        if (seekTarget > 0L && _snapshot.value.positionMs < seekTarget - 1200L) {
                             mpvExecutor.execute {
                                 runCatching {
                                     MPVLib.command(arrayOf("seek", (seekTarget / 1000.0).toString(), "absolute"))
@@ -192,6 +202,10 @@ class MpvAudioEngine @Inject constructor(
                         applyFx(currentFxState)
                     }
                     MPV_EVENT_END_FILE -> {
+                        if (suppressEndUntilStartFile.getAndSet(false)) {
+                            return
+                        }
+                        hasActiveFile.set(false)
                         val currentPos = _snapshot.value.positionMs
                         val totalDur = _snapshot.value.durationMs
                         val naturalEnd = totalDur > 0L && currentPos >= (totalDur - 1500L)
@@ -206,6 +220,10 @@ class MpvAudioEngine @Inject constructor(
                 }
             }
             "endFile" -> {
+                if (suppressEndUntilStartFile.getAndSet(false)) {
+                    return
+                }
+                hasActiveFile.set(false)
                 val reason = (args.getOrNull(0) as? Number)?.toInt() ?: 0
                 _snapshot.update {
                     it.copy(
@@ -242,7 +260,7 @@ class MpvAudioEngine @Inject constructor(
 
         mpvExecutor.execute {
             if (useFallbackExo.get()) {
-                loadFallbackExo(uriOrUrl, startPositionMs, playWhenReady)
+                loadFallbackExo(uriOrUrl, headers, startPositionMs, playWhenReady)
                 return@execute
             }
 
@@ -256,11 +274,19 @@ class MpvAudioEngine @Inject constructor(
                     .entries
                     .joinToString(",") { "${it.key}: ${it.value}" }
                 MPVLib.setPropertyString("http-header-fields", extraHeaders)
+                MPVLib.setPropertyString(
+                    "start",
+                    if (startPositionMs > 0L) "+${startPositionMs / 1000.0}" else "none"
+                )
                 MPVLib.setPropertyBoolean("pause", !playWhenReady)
 
+                if (hasActiveFile.get()) {
+                    suppressEndUntilStartFile.set(true)
+                }
                 val resolvedSource = resolvePlayableSource(uriOrUrl)
                 MPVLib.command(arrayOf("loadfile", resolvedSource, "replace"))
             }.onFailure { t ->
+                suppressEndUntilStartFile.set(false)
                 _snapshot.update { it.copy(isBuffering = false, errorMessage = t.message) }
             }
         }
@@ -407,10 +433,26 @@ class MpvAudioEngine @Inject constructor(
         }
     }
 
-    private fun loadFallbackExo(uriOrUrl: String, startPosMs: Long, playWhenReady: Boolean) {
+    private fun loadFallbackExo(
+        uriOrUrl: String,
+        headers: Map<String, String>,
+        startPosMs: Long,
+        playWhenReady: Boolean
+    ) {
         mainHandler.post {
             val p = exoPlayer ?: return@post
-            p.setMediaItem(MediaItem.fromUri(uriOrUrl), startPosMs.coerceAtLeast(0L))
+            val ua = headers["User-Agent"] ?: AuthAndHostInterceptorFallback.DEFAULT_UA
+            val httpFactory = DefaultHttpDataSource.Factory()
+                .setUserAgent(ua)
+                .setAllowCrossProtocolRedirects(true)
+            val requestHeaders = headers.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
+            if (requestHeaders.isNotEmpty()) {
+                httpFactory.setDefaultRequestProperties(requestHeaders)
+            }
+            val dataSourceFactory = DefaultDataSource.Factory(context.applicationContext, httpFactory)
+            val mediaSource = DefaultMediaSourceFactory(dataSourceFactory)
+                .createMediaSource(MediaItem.fromUri(uriOrUrl))
+            p.setMediaSource(mediaSource, startPosMs.coerceAtLeast(0L))
             p.prepare()
             p.playWhenReady = playWhenReady
         }
