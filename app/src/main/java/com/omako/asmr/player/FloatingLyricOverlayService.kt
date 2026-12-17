@@ -3,25 +3,30 @@ package com.omako.asmr.player
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Binder
 import android.os.IBinder
+import android.os.SystemClock
 import android.provider.Settings
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.compose.ui.graphics.toArgb
 import com.omako.asmr.MainActivity
-import com.omako.asmr.core.config.AppConfig
 import com.omako.asmr.core.config.ConfigRepository
 import com.omako.asmr.core.theme.OmakoPalettes
 import dagger.hilt.android.AndroidEntryPoint
@@ -31,12 +36,36 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import javax.inject.Inject
-import kotlin.math.abs
+import kotlin.math.hypot
 
 @AndroidEntryPoint
 class FloatingLyricOverlayService : Service() {
+
+    companion object {
+        const val ACTION_STOP = "com.omako.asmr.ACTION_STOP_FLOATING_LYRICS"
+
+        fun requestOverlayPermission(context: Context) {
+            val pkgIntent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            ).apply {
+                if (context !is android.app.Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            runCatching { context.startActivity(pkgIntent) }.onFailure {
+                val fallback = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+                    if (context !is android.app.Activity) {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                }
+                runCatching { context.startActivity(fallback) }
+            }
+        }
+    }
 
     @Inject
     lateinit var playbackController: PlaybackController
@@ -44,11 +73,34 @@ class FloatingLyricOverlayService : Service() {
     @Inject
     lateinit var configRepository: ConfigRepository
 
+    private val localBinder = Binder()
     private var windowManager: WindowManager? = null
-    private var rootContainer: View? = null
+    private var rootContainer: LinearLayout? = null
+    private var lyricTextView: TextView? = null
+    private var layoutParams: WindowManager.LayoutParams? = null
+    private var pillBackground: GradientDrawable? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    private data class OverlayRenderState(
+        val floatingEnabled: Boolean,
+        val themeKey: String,
+        val lyricsMode: String,
+        val lyricsFontSizeSp: Int,
+        val trackTitle: String?,
+        val activeText: String?,
+        val activeTranslated: String?,
+        val isTranslating: Boolean
+    )
+
+    override fun onBind(intent: Intent?): IBinder = localBinder
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP || !Settings.canDrawOverlays(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        return START_NOT_STICKY
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -59,8 +111,9 @@ class FloatingLyricOverlayService : Service() {
 
         val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         windowManager = wm
+        val createdAtMs = SystemClock.elapsedRealtime()
         val dm = resources.displayMetrics
-        val maxTextWidthPx = (dm.widthPixels * 0.78f).toInt()
+        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -70,39 +123,59 @@ class FloatingLyricOverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            x = 0
             y = (dm.heightPixels * 0.12f).toInt()
         }
+        layoutParams = params
 
         val bg = GradientDrawable().apply {
-            setColor(0xDD0A0B10.toInt())
-            cornerRadius = 32f
-            setStroke(2, 0xFF38BDF8.toInt())
+            setColor(0xE60A0B10.toInt())
+            cornerRadius = dp(18f)
+            setStroke(dpInt(1.2f).coerceAtLeast(1), 0xFF38BDF8.toInt())
         }
+        pillBackground = bg
 
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = bg
-            setPadding(28, 16, 18, 16)
+            elevation = dp(8f)
+            setPadding(dpInt(14f), dpInt(9f), dpInt(10f), dpInt(9f))
         }
 
         val tv = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 14f
             maxLines = 4
-            maxWidth = maxTextWidthPx
+            ellipsize = TextUtils.TruncateAt.END
+            maxWidth = computeMaxTextWidthPx()
             gravity = Gravity.CENTER
+            setLineSpacing(dp(2f), 1.05f)
             text = "OMAKO ASMR"
         }
+        lyricTextView = tv
 
+        val closeBg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(0x26FFFFFF)
+        }
         val closeBtn = TextView(this).apply {
             text = "✕"
-            setTextColor(0xFF9BA6BA.toInt())
-            textSize = 14f
-            setPadding(20, 4, 8, 4)
+            setTextColor(0xFFD0D8E8.toInt())
+            textSize = 12f
+            gravity = Gravity.CENTER
+            background = closeBg
+            minWidth = dpInt(26f)
+            minHeight = dpInt(26f)
+            val lp = LinearLayout.LayoutParams(dpInt(26f), dpInt(26f)).apply {
+                marginStart = dpInt(10f)
+            }
+            layoutParams = lp
+            isClickable = true
+            isFocusable = false
             setOnClickListener {
                 scope.launch {
-                    configRepository.update { it.copy(floatingLyricsEnabled = false) }
+                    playbackController.setFloatingLyricsEnabled(false)
                     stopSelf()
                 }
             }
@@ -115,35 +188,57 @@ class FloatingLyricOverlayService : Service() {
         var initialY = 0
         var initialTouchX = 0f
         var initialTouchY = 0f
+        var isDragging = false
         var lastTapTime = 0L
 
         container.setOnTouchListener { _, event ->
-            when (event.action) {
+            when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     initialX = params.x
                     initialY = params.y
                     initialTouchX = event.rawX
                     initialTouchY = event.rawY
+                    isDragging = false
+                    container.alpha = 0.88f
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    params.x = initialX + (event.rawX - initialTouchX).toInt()
-                    params.y = initialY + (event.rawY - initialTouchY).toInt()
-                    runCatching { wm.updateViewLayout(container, params) }
+                    val dx = event.rawX - initialTouchX
+                    val dy = event.rawY - initialTouchY
+                    if (!isDragging && hypot(dx, dy) > touchSlop) {
+                        isDragging = true
+                    }
+                    if (isDragging) {
+                        params.x = initialX + dx.toInt()
+                        params.y = initialY + dy.toInt()
+                        clampParamsToScreen(params, container)
+                        runCatching { wm.updateViewLayout(container, params) }
+                    }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    val moved = abs(event.rawX - initialTouchX) + abs(event.rawY - initialTouchY)
-                    if (moved < 12f) {
-                        val now = System.currentTimeMillis()
-                        if (now - lastTapTime < 300L) {
+                    container.alpha = 1f
+                    if (!isDragging) {
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastTapTime < 350L) {
+                            lastTapTime = 0L
                             val openIntent = Intent(this, MainActivity::class.java).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                addFlags(
+                                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                                )
                             }
                             runCatching { startActivity(openIntent) }
+                        } else {
+                            lastTapTime = now
                         }
-                        lastTapTime = now
                     }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    container.alpha = 1f
+                    isDragging = false
                     true
                 }
                 else -> false
@@ -151,63 +246,140 @@ class FloatingLyricOverlayService : Service() {
         }
 
         rootContainer = container
-        wm.addView(container, params)
+        val added = runCatching { wm.addView(container, params) }.isSuccess
+        if (!added) {
+            rootContainer = null
+            stopSelf()
+            return
+        }
+
+        var sawEnabledTrue = false
+        var lastThemeKey: String? = null
 
         scope.launch {
             combine(playbackController.state, configRepository.configFlow) { st, cfg ->
-                st to cfg
-            }.collectLatest { (st, cfg) ->
-                if (!cfg.floatingLyricsEnabled) {
-                    stopSelf()
+                val line = st.lrcDocument?.lines?.getOrNull(st.activeLyricIndex)
+                OverlayRenderState(
+                    floatingEnabled = cfg.floatingLyricsEnabled,
+                    themeKey = cfg.themeKey,
+                    lyricsMode = cfg.lyricsMode,
+                    lyricsFontSizeSp = cfg.lyricsFontSizeSp,
+                    trackTitle = st.currentTrack?.title,
+                    activeText = line?.text,
+                    activeTranslated = line?.translatedText,
+                    isTranslating = st.isTranslatingLyrics
+                )
+            }.distinctUntilChanged().collectLatest { render ->
+                if (render.floatingEnabled) {
+                    sawEnabledTrue = true
+                } else {
+                    val elapsed = SystemClock.elapsedRealtime() - createdAtMs
+                    if (sawEnabledTrue || elapsed > 600L) {
+                        stopSelf()
+                    }
                     return@collectLatest
                 }
-                val palette = OmakoPalettes.byKey(cfg.themeKey)
+
+                val palette = OmakoPalettes.byKey(render.themeKey)
                 val accentInt = palette.accent.toArgb()
                 val primaryInt = palette.textPrimary.toArgb()
-                val bgInt = (palette.bgSidebar.toArgb() and 0x00FFFFFF) or 0xDD000000.toInt()
-                bg.setColor(bgInt)
-                bg.setStroke(2, accentInt)
+                val mutedInt = palette.textSecondary.toArgb()
 
-                tv.textSize = (cfg.lyricsFontSizeSp - 1).coerceIn(12, 20).toFloat()
-                tv.text = formatOverlayText(st, cfg, primaryInt, accentInt)
+                if (lastThemeKey != render.themeKey) {
+                    lastThemeKey = render.themeKey
+                    val bgInt = (palette.bgSidebar.toArgb() and 0x00FFFFFF) or 0xE6000000.toInt()
+                    bg.setColor(bgInt)
+                    bg.setStroke(dpInt(1.2f).coerceAtLeast(1), accentInt)
+                }
+
+                tv.textSize = (render.lyricsFontSizeSp - 1).coerceIn(12, 20).toFloat()
+                tv.text = formatOverlayText(render, primaryInt, accentInt, mutedInt)
             }
         }
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val container = rootContainer ?: return
+        val params = layoutParams ?: return
+        lyricTextView?.maxWidth = computeMaxTextWidthPx()
+        clampParamsToScreen(params, container)
+        runCatching { windowManager?.updateViewLayout(container, params) }
+    }
+
     private fun formatOverlayText(
-        st: PlayerUiState,
-        cfg: AppConfig,
+        render: OverlayRenderState,
         primaryColor: Int,
-        accentColor: Int
+        accentColor: Int,
+        mutedColor: Int
     ): CharSequence {
-        val activeLine = st.lrcDocument?.lines?.getOrNull(st.activeLyricIndex)
-            ?: return st.currentTrack?.title ?: "OMAKO ASMR"
+        val activeText = render.activeText
+        if (activeText.isNullOrBlank()) {
+            val fallback = when {
+                render.isTranslating -> "Translating lyrics…"
+                !render.trackTitle.isNullOrBlank() -> "♪ ${render.trackTitle}"
+                else -> "OMAKO ASMR • Ready"
+            }
+            return SpannableStringBuilder(fallback).apply {
+                setSpan(ForegroundColorSpan(mutedColor), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
 
         val builder = SpannableStringBuilder()
-        val showOrig = cfg.lyricsMode != "translated"
-        val showTrans = cfg.lyricsMode != "original" &&
-            !activeLine.translatedText.isNullOrBlank() &&
-            activeLine.translatedText != activeLine.text
+        val trans = render.activeTranslated
+        val hasTrans = !trans.isNullOrBlank()
+        val showOrig = render.lyricsMode != "translated" || !hasTrans
+        val showTrans = when (render.lyricsMode) {
+            "translated" -> hasTrans
+            "original" -> false
+            else -> hasTrans && trans != activeText
+        }
 
         if (showOrig) {
             val start = builder.length
-            builder.append(activeLine.text)
+            builder.append(activeText)
             builder.setSpan(StyleSpan(Typeface.BOLD), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             builder.setSpan(ForegroundColorSpan(primaryColor), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
-        if (showTrans) {
+        if (showTrans && trans != null) {
             if (builder.isNotEmpty()) builder.append("\n")
             val start = builder.length
-            builder.append(activeLine.translatedText)
+            builder.append(trans)
+            if (render.lyricsMode == "translated") {
+                builder.setSpan(StyleSpan(Typeface.BOLD), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
             builder.setSpan(ForegroundColorSpan(accentColor), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
-        return if (builder.isNotEmpty()) builder else activeLine.text
+        return if (builder.isNotEmpty()) builder else activeText
     }
+
+    private fun clampParamsToScreen(params: WindowManager.LayoutParams, container: View) {
+        val dm = resources.displayMetrics
+        val halfScreen = dm.widthPixels / 2
+        val halfView = (container.width / 2).coerceAtLeast(dpInt(48f))
+        val maxAbsX = (halfScreen - halfView).coerceAtLeast(0)
+        params.x = params.x.coerceIn(-maxAbsX, maxAbsX)
+
+        val viewHeight = container.height.coerceAtLeast(dpInt(40f))
+        val maxY = (dm.heightPixels - viewHeight - dpInt(24f)).coerceAtLeast(0)
+        params.y = params.y.coerceIn(0, maxY)
+    }
+
+    private fun computeMaxTextWidthPx(): Int {
+        return (resources.displayMetrics.widthPixels * 0.72f).toInt().coerceAtLeast(dpInt(160f))
+    }
+
+    private fun dp(value: Float): Float = value * resources.displayMetrics.density
+
+    private fun dpInt(value: Float): Int = dp(value).toInt()
 
     override fun onDestroy() {
         scope.cancel()
         rootContainer?.let { v -> runCatching { windowManager?.removeView(v) } }
         rootContainer = null
+        lyricTextView = null
+        pillBackground = null
+        layoutParams = null
         super.onDestroy()
     }
 }

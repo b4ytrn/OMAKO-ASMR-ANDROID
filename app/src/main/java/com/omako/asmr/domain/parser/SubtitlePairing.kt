@@ -60,9 +60,9 @@ object SubtitlePairing {
 
         if (allAudios.isEmpty() || allSubs.isEmpty()) return rootNodes
 
-        val subMeta = allSubs.map { sub ->
-            Triple(sub, parentDir(sub.relPath), normalizeStem(sub.title))
-        }
+        val subMeta = allSubs
+            .map { sub -> Triple(sub, parentDir(sub.relPath), normalizeStem(sub.title)) }
+            .sortedBy { (sub, _, _) -> if (hasNoiseSuffix(sub.title)) 1 else 0 }
 
         val pairedByAudioId = mutableMapOf<String, WorkTrackNode>()
         for (audio in allAudios) {
@@ -115,6 +115,19 @@ object SubtitlePairing {
         }
 
         return rewrite(rootNodes)
+    }
+
+    private fun hasNoiseSuffix(fileName: String): Boolean {
+        var stem = fileName.substringAfterLast('/').substringAfterLast('\\')
+        val dotIdx = stem.lastIndexOf('.')
+        if (dotIdx > 0) {
+            val ext = stem.substring(dotIdx + 1).lowercase()
+            if (ext in audioExtensions || ext in subtitleExtensions) {
+                stem = stem.substring(0, dotIdx)
+            }
+        }
+        val lower = stem.lowercase().trim()
+        return noiseSuffixes.any { suffix -> lower.endsWith(suffix) && lower.length > suffix.length + 1 }
     }
 
     private fun parentDir(relPath: String): String {

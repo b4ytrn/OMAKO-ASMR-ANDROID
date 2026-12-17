@@ -190,7 +190,14 @@ class PlaylistsViewModel @Inject constructor(
     fun playAll(work: WorkItem, onToast: (String) -> Unit) {
         viewModelScope.launch {
             runCatching { workDetailRepository.getWorkDetail(work.id) }
-                .onSuccess { bundle -> playbackController.playWork(bundle.work, bundle.audioTracks, 0) }
+                .onSuccess { bundle ->
+                    if (bundle.audioTracks.isEmpty()) {
+                        onToast("No audio tracks found")
+                    } else {
+                        playbackController.playWork(bundle.work, bundle.audioTracks, 0)
+                        onToast("Playing ${bundle.work.rjCode}")
+                    }
+                }
                 .onFailure { onToast("Failed: ${it.localizedMessage}") }
         }
     }

@@ -110,6 +110,7 @@ class PlaybackController @Inject constructor(
             configRepository.configFlow.collectLatest { cfg ->
                 val prevTarget = lastConfig.subtitleTranslateTarget
                 val prevOffset = lastConfig.subtitleOffsetMs
+                val prevFloating = lastConfig.floatingLyricsEnabled
                 lastConfig = cfg
                 engine.setForceCompatibilityEngine(cfg.useCompatibilityAudioEngine)
                 val fx = cfg.toAudioFxState()
@@ -121,6 +122,9 @@ class PlaybackController @Inject constructor(
                 }
                 if (prevTarget != cfg.subtitleTranslateTarget && _state.value.currentTrack != null) {
                     loadLyricsForCurrentTrack()
+                }
+                if (prevFloating != cfg.floatingLyricsEnabled) {
+                    syncFloatingLyricsOverlay(cfg.floatingLyricsEnabled)
                 }
             }
         }
@@ -226,6 +230,21 @@ class PlaybackController @Inject constructor(
         _state.update { it.copy(isPlaying = false, positionMs = 0L) }
         if (stopService) {
             context.stopService(Intent(context, PlaybackService::class.java))
+            context.stopService(Intent(context, FloatingLyricOverlayService::class.java))
+        }
+    }
+
+    suspend fun setFloatingLyricsEnabled(enabled: Boolean) {
+        configRepository.update { it.copy(floatingLyricsEnabled = enabled) }
+        syncFloatingLyricsOverlay(enabled)
+    }
+
+    fun syncFloatingLyricsOverlay(enabled: Boolean = lastConfig.floatingLyricsEnabled) {
+        val svcIntent = Intent(context, FloatingLyricOverlayService::class.java)
+        if (enabled && Settings.canDrawOverlays(context)) {
+            runCatching { context.startService(svcIntent) }
+        } else if (!enabled) {
+            runCatching { context.stopService(svcIntent) }
         }
     }
 
@@ -395,11 +414,14 @@ class PlaybackController @Inject constructor(
             }
 
             if (rawAndExt == null) {
-                _state.update { it.copy(lrcDocument = null, activeLyricIndex = -1, isTranslatingLyrics = false) }
+                if (_state.value.currentTrack?.id == track.id) {
+                    _state.update { it.copy(lrcDocument = null, activeLyricIndex = -1, isTranslatingLyrics = false) }
+                }
                 return@launch
             }
 
             val parsed = LrcVttSrtParser.parse(rawAndExt.first, rawAndExt.second)
+            if (_state.value.currentTrack?.id != track.id) return@launch
             _state.update { it.copy(lrcDocument = parsed) }
             refreshActiveLyricIndex(_state.value.positionMs)
 
@@ -413,6 +435,7 @@ class PlaybackController @Inject constructor(
                         fromDownloadQueue = false
                     )
                 }.getOrDefault(parsed)
+                if (_state.value.currentTrack?.id != track.id) return@launch
                 _state.update { it.copy(lrcDocument = translatedDoc, isTranslatingLyrics = false) }
                 refreshActiveLyricIndex(_state.value.positionMs)
             }
@@ -505,11 +528,7 @@ class PlaybackController @Inject constructor(
         runCatching {
             context.startService(Intent(context, PlaybackService::class.java))
         }
-        if (lastConfig.floatingLyricsEnabled && Settings.canDrawOverlays(context)) {
-            runCatching {
-                context.startService(Intent(context, FloatingLyricOverlayService::class.java))
-            }
-        }
+        syncFloatingLyricsOverlay(lastConfig.floatingLyricsEnabled)
     }
 }
 

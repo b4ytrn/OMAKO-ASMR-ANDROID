@@ -56,8 +56,16 @@ class MpvAudioEngine @Inject constructor(
     }
 
     fun setForceCompatibilityEngine(forceExo: Boolean) {
-        if (forceExo && !useFallbackExo.getAndSet(true)) {
+        val prev = useFallbackExo.getAndSet(forceExo)
+        if (prev == forceExo) return
+        if (forceExo) {
+            mpvExecutor.execute { runCatching { MPVLib.command(arrayOf("stop")) } }
             initFallbackExoPlayer()
+        } else {
+            mainHandler.post { exoPlayer?.pause() }
+            if (!initialized.getAndSet(true)) {
+                mpvExecutor.execute { initMpvInternal() }
+            }
         }
     }
 
@@ -241,15 +249,13 @@ class MpvAudioEngine @Inject constructor(
             runCatching {
                 val ua = headers["User-Agent"] ?: AuthAndHostInterceptorFallback.DEFAULT_UA
                 MPVLib.setPropertyString("user-agent", ua)
-                headers["Referer"]?.let { MPVLib.setPropertyString("referrer", it) }
+                MPVLib.setPropertyString("referrer", headers["Referer"].orEmpty())
 
                 val extraHeaders = headers
                     .filterKeys { !it.equals("User-Agent", ignoreCase = true) && !it.equals("Referer", ignoreCase = true) }
                     .entries
                     .joinToString(",") { "${it.key}: ${it.value}" }
-                if (extraHeaders.isNotBlank()) {
-                    MPVLib.setPropertyString("http-header-fields", extraHeaders)
-                }
+                MPVLib.setPropertyString("http-header-fields", extraHeaders)
                 MPVLib.setPropertyBoolean("pause", !playWhenReady)
 
                 val resolvedSource = resolvePlayableSource(uriOrUrl)

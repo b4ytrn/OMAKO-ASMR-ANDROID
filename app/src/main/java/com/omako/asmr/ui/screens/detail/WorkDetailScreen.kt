@@ -648,7 +648,14 @@ fun WorkDetailScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Button(
-                                        onClick = { viewModel.playAll(); onToast("Playing ${work.rjCode}") },
+                                        onClick = {
+                                            if (state.audioTracks.isEmpty()) {
+                                                onToast("No audio tracks found")
+                                            } else {
+                                                viewModel.playAll()
+                                                onToast("Playing ${work.rjCode}")
+                                            }
+                                        },
                                         colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.bgMain),
                                         modifier = Modifier.weight(1f)
                                     ) {

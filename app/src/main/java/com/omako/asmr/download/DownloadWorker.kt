@@ -59,6 +59,11 @@ class DownloadWorker @AssistedInject constructor(
         ensureNotificationChannel()
         setForeground(createForegroundInfo("Preparing downloads..."))
 
+        // Recover tasks left in DOWNLOADING state if the previous worker/process was killed mid-transfer
+        dao.getAll()
+            .filter { it.status == DownloadStatus.DOWNLOADING.name }
+            .forEach { dao.updateStatus(it.id, DownloadStatus.QUEUED.name) }
+
         val cfg = configRepository.current()
         val concurrency = cfg.parallelDownloads.coerceIn(1, 6)
         val semaphore = Semaphore(concurrency)
@@ -115,27 +120,26 @@ class DownloadWorker @AssistedInject constructor(
         var resumePos = if (partFile.exists()) partFile.length() else 0L
 
         try {
-            val requestBuilder = Request.Builder().url(latest.downloadUrl)
-            if (resumePos > 0L) {
-                requestBuilder.header("Range", "bytes=$resumePos-")
+            var response = executeDownloadCall(latest.downloadUrl, resumePos)
+            if (response.code == 416 && resumePos > 0L) {
+                response.close()
+                partFile.delete()
+                resumePos = 0L
+                response = executeDownloadCall(latest.downloadUrl, 0L)
             }
 
-            httpClient.newCall(requestBuilder.build()).execute().use { response ->
-                if (response.code == 416) {
-                    // Range not satisfiable: restart from scratch
+            response.use { resp ->
+                if (!resp.isSuccessful && resp.code != 206) {
+                    throw IllegalStateException("HTTP ${resp.code}")
+                }
+
+                val isPartial = resp.code == 206
+                if (!isPartial && resumePos > 0L) {
                     partFile.delete()
                     resumePos = 0L
                 }
-                if (!response.isSuccessful && response.code != 206) {
-                    throw IllegalStateException("HTTP ${response.code}")
-                }
 
-                val isPartial = response.code == 206
-                if (!isPartial && resumePos > 0L) {
-                    resumePos = 0L
-                }
-
-                val body = response.body ?: throw IllegalStateException("Empty body")
+                val body = resp.body ?: throw IllegalStateException("Empty body")
                 val contentLength = body.contentLength()
                 val totalBytes = when {
                     isPartial && contentLength > 0L -> resumePos + contentLength
@@ -206,7 +210,7 @@ class DownloadWorker @AssistedInject constructor(
                         subUrl = latest.subtitleUrl,
                         subFileName = latest.subtitleFileName,
                         translateTarget = cfg.subtitleTranslateTarget,
-                        workId = latest.workId
+                        sourceKey = "${latest.workId}:${latest.relPath}"
                     )
                 }
 
@@ -275,6 +279,14 @@ class DownloadWorker @AssistedInject constructor(
         }
     }
 
+    private fun executeDownloadCall(url: String, resumePos: Long): okhttp3.Response {
+        val builder = Request.Builder().url(url)
+        if (resumePos > 0L) {
+            builder.header("Range", "bytes=$resumePos-")
+        }
+        return httpClient.newCall(builder.build()).execute()
+    }
+
     private suspend fun downloadAndTranslateSubtitle(
         treeUri: String,
         workFolderName: String,
@@ -283,7 +295,7 @@ class DownloadWorker @AssistedInject constructor(
         subUrl: String,
         subFileName: String,
         translateTarget: String,
-        workId: Long
+        sourceKey: String
     ) {
         val rawText = runCatching {
             httpClient.newCall(Request.Builder().url(subUrl).build()).execute().use { resp ->
@@ -310,7 +322,7 @@ class DownloadWorker @AssistedInject constructor(
                 val translated = translatorClient.translateDocument(
                     doc = doc,
                     targetLang = translateTarget,
-                    sourceKey = "$workId:$audioFileName",
+                    sourceKey = sourceKey,
                     fromDownloadQueue = true
                 )
                 val lrcOutput = translated.toLrcString(useTranslated = true)
@@ -322,7 +334,11 @@ class DownloadWorker @AssistedInject constructor(
                     val tmpFile = File(dir, "$translatedFileName.tmp")
                     val targetFile = File(dir, translatedFileName)
                     tmpFile.writeText(lrcOutput)
-                    tmpFile.renameTo(targetFile)
+                    if (targetFile.exists()) targetFile.delete()
+                    if (!tmpFile.renameTo(targetFile)) {
+                        tmpFile.copyTo(targetFile, overwrite = true)
+                        tmpFile.delete()
+                    }
                 } else {
                     storagePathResolver.openOutputStream(
                         treeUriStr = treeUri,

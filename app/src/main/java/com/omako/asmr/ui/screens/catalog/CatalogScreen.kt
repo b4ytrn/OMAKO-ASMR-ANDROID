@@ -307,6 +307,20 @@ class CatalogViewModel @Inject constructor(
         }
     }
 
+    suspend fun translateTreeNodes(tree: List<WorkTrackNode>): Map<String, String> {
+        val lang = if (translateTarget == "off") "en" else translateTarget
+        val texts = mutableListOf<String>()
+        fun collect(nodes: List<WorkTrackNode>) {
+            nodes.forEach { n ->
+                texts.add(n.title)
+                if (n.children.isNotEmpty()) collect(n.children)
+            }
+        }
+        collect(tree)
+        if (texts.isEmpty()) return emptyMap()
+        return translatorClient.translateTexts(texts, lang)
+    }
+
     fun loadPlaylistsForPicker(onToast: (String) -> Unit) {
         viewModelScope.launch {
             runCatching { playlistRepository.getPlaylists() }
@@ -367,6 +381,8 @@ fun CatalogScreen(
             work = work,
             tree = tree,
             savedRelPaths = savedRelPaths,
+            initialTranslateTree = config.translateTreeDefault,
+            onRequestTranslate = { viewModel.translateTreeNodes(tree) },
             onDismiss = { downloadSelectTarget = null },
             onConfirmDownload = { nodes ->
                 viewModel.enqueueSelected(work, nodes, onToast)

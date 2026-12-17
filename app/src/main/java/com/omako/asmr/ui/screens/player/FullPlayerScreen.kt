@@ -1,7 +1,5 @@
 package com.omako.asmr.ui.screens.player
 
-import android.content.Intent
-import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -55,6 +53,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -64,6 +63,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -103,9 +105,35 @@ fun FullPlayerScreen(
     val config by configRepository.configFlow.collectAsState(initial = AppConfig())
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Cover+Controls, 1 = Lyrics, 2 = Queue
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Cover+Controls, 1 = Lyrics
     var showSleepDialog by remember { mutableStateOf(false) }
+    var pendingOverlayEnable by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && pendingOverlayEnable) {
+                pendingOverlayEnable = false
+                if (Settings.canDrawOverlays(context)) {
+                    scope.launch { playbackController.setFloatingLyricsEnabled(true) }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val toggleFloatingLyrics: () -> Unit = {
+        if (!Settings.canDrawOverlays(context)) {
+            pendingOverlayEnable = true
+            FloatingLyricOverlayService.requestOverlayPermission(context)
+            onToast("Grant 'Display over other apps' permission")
+        } else {
+            val next = !config.floatingLyricsEnabled
+            scope.launch { playbackController.setFloatingLyricsEnabled(next) }
+        }
+    }
 
     val work = playerState.currentWork
     val track = playerState.currentTrack
@@ -181,21 +209,7 @@ fun FullPlayerScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(onClick = {
-                    if (!Settings.canDrawOverlays(context)) {
-                        val intent = Intent(
-                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            Uri.parse("package:${context.packageName}")
-                        )
-                        context.startActivity(intent)
-                        onToast("Grant 'Display over other apps' permission")
-                    } else {
-                        val next = !config.floatingLyricsEnabled
-                        scope.launch { configRepository.update { it.copy(floatingLyricsEnabled = next) } }
-                        val svcIntent = Intent(context, FloatingLyricOverlayService::class.java)
-                        if (next) context.startService(svcIntent) else context.stopService(svcIntent)
-                    }
-                }) {
+                IconButton(onClick = toggleFloatingLyrics) {
                     Icon(
                         Icons.Default.PictureInPictureAlt,
                         contentDescription = "Floating Desktop Lyrics",
@@ -387,21 +401,7 @@ fun FullPlayerScreen(
                                         }
                                         Text(label, color = palette.accentDuo, fontSize = 11.sp)
                                     }
-                                    IconButton(onClick = {
-                                        if (!Settings.canDrawOverlays(context)) {
-                                            val intent = Intent(
-                                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                                Uri.parse("package:${context.packageName}")
-                                            )
-                                            context.startActivity(intent)
-                                            onToast("Grant Display Over Other Apps permission")
-                                        } else {
-                                            val next = !config.floatingLyricsEnabled
-                                            scope.launch { configRepository.update { it.copy(floatingLyricsEnabled = next) } }
-                                            val svcIntent = Intent(context, FloatingLyricOverlayService::class.java)
-                                            if (next) context.startService(svcIntent) else context.stopService(svcIntent)
-                                        }
-                                    }) {
+                                    IconButton(onClick = toggleFloatingLyrics) {
                                         Icon(
                                             Icons.Default.PictureInPictureAlt,
                                             contentDescription = "Floating Lyrics",

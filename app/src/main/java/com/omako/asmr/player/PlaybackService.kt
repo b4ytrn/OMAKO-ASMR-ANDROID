@@ -2,16 +2,20 @@ package com.omako.asmr.player
 
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.ServiceConnection
 import android.media.AudioAttributes as PlatformAudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
+import android.provider.Settings
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
@@ -30,12 +34,15 @@ import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.omako.asmr.MainActivity
+import com.omako.asmr.core.config.ConfigRepository
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -46,6 +53,9 @@ class PlaybackService : MediaSessionService() {
     @Inject
     lateinit var playbackController: PlaybackController
 
+    @Inject
+    lateinit var configRepository: ConfigRepository
+
     private var mediaSession: MediaSession? = null
     private lateinit var bridgePlayer: OmakoMedia3Player
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -53,6 +63,14 @@ class PlaybackService : MediaSessionService() {
     private lateinit var audioManager: AudioManager
     private var focusRequest: AudioFocusRequest? = null
     private var noisyReceiverRegistered = false
+    private var isFloatingBound = false
+
+    private val floatingConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) = Unit
+        override fun onServiceDisconnected(name: ComponentName?) {
+            isFloatingBound = false
+        }
+    }
 
     private val becomingNoisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -153,6 +171,36 @@ class PlaybackService : MediaSessionService() {
                 bridgePlayer.syncFromController(st)
             }
         }
+
+        serviceScope.launch {
+            configRepository.configFlow
+                .map { it.floatingLyricsEnabled }
+                .distinctUntilChanged()
+                .collectLatest { enabled ->
+                    if (enabled && Settings.canDrawOverlays(this@PlaybackService)) {
+                        bindFloatingOverlay()
+                    } else {
+                        unbindFloatingOverlay()
+                        runCatching {
+                            stopService(Intent(this@PlaybackService, FloatingLyricOverlayService::class.java))
+                        }
+                    }
+                }
+        }
+    }
+
+    private fun bindFloatingOverlay() {
+        if (isFloatingBound) return
+        val intent = Intent(this, FloatingLyricOverlayService::class.java)
+        isFloatingBound = runCatching {
+            bindService(intent, floatingConnection, Context.BIND_AUTO_CREATE)
+        }.getOrDefault(false)
+    }
+
+    private fun unbindFloatingOverlay() {
+        if (!isFloatingBound) return
+        runCatching { unbindService(floatingConnection) }
+        isFloatingBound = false
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
@@ -166,6 +214,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        unbindFloatingOverlay()
         playbackController.saveHistoryImmediate()
         abandonAudioFocus()
         if (noisyReceiverRegistered) {

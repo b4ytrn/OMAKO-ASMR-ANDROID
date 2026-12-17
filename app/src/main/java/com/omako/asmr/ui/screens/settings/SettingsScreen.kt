@@ -47,11 +47,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,6 +79,8 @@ import com.omako.asmr.core.update.AppUpdateInfo
 import com.omako.asmr.core.update.AppUpdateManager
 import com.omako.asmr.data.repository.AuthRepository
 import com.omako.asmr.data.repository.OfflineScannerRepository
+import com.omako.asmr.player.FloatingLyricOverlayService
+import com.omako.asmr.player.PlaybackController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -99,7 +105,8 @@ class SettingsViewModel @Inject constructor(
     private val appLockManager: AppLockManager,
     private val storagePathResolver: StoragePathResolver,
     private val offlineScannerRepository: OfflineScannerRepository,
-    private val appUpdateManager: AppUpdateManager
+    private val appUpdateManager: AppUpdateManager,
+    private val playbackController: PlaybackController
 ) : ViewModel() {
 
     val configFlow = configRepository.configFlow
@@ -166,6 +173,10 @@ class SettingsViewModel @Inject constructor(
 
     fun updateConfig(transform: (AppConfig) -> AppConfig) {
         viewModelScope.launch { configRepository.update(transform) }
+    }
+
+    fun setFloatingLyricsEnabled(enabled: Boolean) {
+        viewModelScope.launch { playbackController.setFloatingLyricsEnabled(enabled) }
     }
 
     fun setDownloadsTreeUri(uriStr: String) {
@@ -249,6 +260,22 @@ fun SettingsScreen(
     val lrcCacheMb by viewModel.lrcCacheMb.collectAsState()
     val updateState by viewModel.updateState.collectAsState()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var pendingOverlayEnable by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && pendingOverlayEnable) {
+                pendingOverlayEnable = false
+                if (Settings.canDrawOverlays(context)) {
+                    viewModel.setFloatingLyricsEnabled(true)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     var serverUrlInput by remember(config.serverUrl) { mutableStateOf(config.serverUrl) }
     var usernameInput by remember { mutableStateOf("") }
@@ -526,16 +553,11 @@ fun SettingsScreen(
             }
             SettingsSwitch("Floating Desktop Lyrics (Overlay)", config.floatingLyricsEnabled) { enabled ->
                 if (enabled && !Settings.canDrawOverlays(context)) {
-                    val intent = Intent(
-                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:${context.packageName}")
-                    )
-                    context.startActivity(intent)
-                    onToast("Grant 'Display over other apps' permission, then enable again")
+                    pendingOverlayEnable = true
+                    FloatingLyricOverlayService.requestOverlayPermission(context)
+                    onToast("Grant 'Display over other apps' permission")
                 } else {
-                    viewModel.updateConfig { it.copy(floatingLyricsEnabled = enabled) }
-                    val svcIntent = Intent(context, com.omako.asmr.player.FloatingLyricOverlayService::class.java)
-                    if (enabled) context.startService(svcIntent) else context.stopService(svcIntent)
+                    viewModel.setFloatingLyricsEnabled(enabled)
                 }
             }
 
