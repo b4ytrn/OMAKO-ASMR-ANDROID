@@ -33,10 +33,12 @@ import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AlertDialog
@@ -91,6 +93,7 @@ import com.omako.asmr.download.DownloadQueueCoordinator
 import com.omako.asmr.player.PlaybackController
 import com.omako.asmr.ui.components.AddToPlaylistDialog
 import com.omako.asmr.ui.components.DownloadSelectSheet
+import com.omako.asmr.ui.components.EmptyStateView
 import com.omako.asmr.ui.components.WorkCard
 import com.omako.asmr.ui.components.WorkSkeletonCard
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -660,19 +663,38 @@ fun CatalogScreen(
                     }
                 }
                 state.error != null && state.works.isEmpty() -> {
-                    Column(
-                        modifier = Modifier.align(Alignment.Center).padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(state.error ?: "Error", color = palette.danger, fontSize = 14.sp)
-                        Spacer(Modifier.height(12.dp))
-                        Button(
-                            onClick = { viewModel.loadWorks() },
-                            colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.bgMain)
-                        ) {
-                            Text("Retry")
+                    EmptyStateView(
+                        icon = Icons.Default.CloudOff,
+                        title = "Failed to load catalog",
+                        subtitle = state.error,
+                        actionLabel = "Retry",
+                        onAction = { viewModel.loadWorks() },
+                        isError = true
+                    )
+                }
+                state.works.isEmpty() -> {
+                    EmptyStateView(
+                        icon = Icons.Default.SearchOff,
+                        title = "No works found",
+                        subtitle = if (state.query.isNotBlank() || state.activeTagId != null || state.activeVaName != null) {
+                            "Try adjusting your search or clearing active filters."
+                        } else {
+                            "Pull down to refresh or check server settings."
+                        },
+                        actionLabel = if (state.query.isNotBlank() || state.activeTagId != null || state.activeVaName != null) {
+                            "Clear Filters"
+                        } else {
+                            "Refresh"
+                        },
+                        onAction = {
+                            if (state.query.isNotBlank() || state.activeTagId != null || state.activeVaName != null) {
+                                searchInput = ""
+                                viewModel.clearFilters()
+                            } else {
+                                viewModel.loadWorks()
+                            }
                         }
-                    }
+                    )
                 }
                 !state.isListMode -> {
                     LazyVerticalGrid(

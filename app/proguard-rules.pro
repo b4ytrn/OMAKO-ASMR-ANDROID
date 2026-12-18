@@ -27,9 +27,3 @@
 -keepclassmembers class com.omako.asmr.data.remote.** {
     *** Companion;
 }
-
-# libmpv JNI callbacks (called from C/C++ via JNI)
--keep class dev.jdtech.mpv.** { *; }
--keep interface dev.jdtech.mpv.MPVLib$EventObserver { *; }
--keep interface dev.jdtech.mpv.MPVLib$LogObserver { *; }
--keepclassmembers class * implements dev.jdtech.mpv.MPVLib$EventObserver { *; }

@@ -16,6 +16,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -46,7 +48,6 @@ data class AppConfig(
     val subtitleOffsetMs: Int = 0,
     val floatingLyricsEnabled: Boolean = false,
     val seekStepSeconds: Int = 10,
-    val useCompatibilityAudioEngine: Boolean = false,
     val autoCheckUpdate: Boolean = true,
     val lastUpdateCheckAt: Long = 0L,
     val searchHistory: List<String> = emptyList(),
@@ -130,6 +131,7 @@ class ConfigRepository @Inject constructor(
         ignoreUnknownKeys = true
         prettyPrint = true
     }
+    private val updateMutex = Mutex()
 
     private object Keys {
         val serverUrl = stringPreferencesKey("server_url")
@@ -152,7 +154,6 @@ class ConfigRepository @Inject constructor(
         val subtitleOffsetMs = intPreferencesKey("subtitle_offset_ms")
         val floatingLyricsEnabled = booleanPreferencesKey("floating_lyrics_enabled")
         val seekStepSeconds = intPreferencesKey("seek_step_seconds")
-        val useCompatibilityAudioEngine = booleanPreferencesKey("use_compat_audio_engine")
         val autoCheckUpdate = booleanPreferencesKey("auto_check_update")
         val lastUpdateCheckAt = longPreferencesKey("last_update_check_at")
         val searchHistory = stringPreferencesKey("search_history_json")
@@ -205,7 +206,6 @@ class ConfigRepository @Inject constructor(
             subtitleOffsetMs = (prefs[Keys.subtitleOffsetMs] ?: 0).coerceIn(-5000, 5000),
             floatingLyricsEnabled = prefs[Keys.floatingLyricsEnabled] ?: false,
             seekStepSeconds = (prefs[Keys.seekStepSeconds] ?: 10).coerceIn(5, 60),
-            useCompatibilityAudioEngine = prefs[Keys.useCompatibilityAudioEngine] ?: false,
             autoCheckUpdate = prefs[Keys.autoCheckUpdate] ?: true,
             lastUpdateCheckAt = prefs[Keys.lastUpdateCheckAt] ?: 0L,
             searchHistory = historyList,
@@ -235,8 +235,9 @@ class ConfigRepository @Inject constructor(
     suspend fun current(): AppConfig = configFlow.first()
 
     suspend fun update(transform: (AppConfig) -> AppConfig) {
-        val next = transform(current())
-        context.dataStore.edit { prefs ->
+        updateMutex.withLock {
+            val next = transform(current())
+            context.dataStore.edit { prefs ->
             prefs[Keys.serverUrl] = HostNormalizer.normalize(next.serverUrl)
             prefs[Keys.username] = next.username
             prefs[Keys.authToken] = next.authToken
@@ -257,7 +258,6 @@ class ConfigRepository @Inject constructor(
             prefs[Keys.subtitleOffsetMs] = next.subtitleOffsetMs.coerceIn(-5000, 5000)
             prefs[Keys.floatingLyricsEnabled] = next.floatingLyricsEnabled
             prefs[Keys.seekStepSeconds] = next.seekStepSeconds.coerceIn(5, 60)
-            prefs[Keys.useCompatibilityAudioEngine] = next.useCompatibilityAudioEngine
             prefs[Keys.autoCheckUpdate] = next.autoCheckUpdate
             prefs[Keys.lastUpdateCheckAt] = next.lastUpdateCheckAt
             prefs[Keys.searchHistory] = json.encodeToString(next.searchHistory.take(25))
@@ -282,6 +282,7 @@ class ConfigRepository @Inject constructor(
             prefs[Keys.fxEchoDecay] = next.fxEchoDecay.coerceIn(0.05f, 0.80f)
             prefs[Keys.fxEchoTap2Ratio] = next.fxEchoTap2Ratio.coerceIn(0.00f, 1.00f)
             prefs[Keys.fxSpeed] = next.fxSpeed.coerceIn(0.75f, 1.35f)
+        }
         }
     }
 

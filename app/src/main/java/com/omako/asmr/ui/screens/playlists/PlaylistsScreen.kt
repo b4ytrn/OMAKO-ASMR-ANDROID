@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AlertDialog
@@ -71,6 +72,7 @@ import com.omako.asmr.domain.model.PlaylistItem
 import com.omako.asmr.domain.model.WorkItem
 import com.omako.asmr.download.DownloadQueueCoordinator
 import com.omako.asmr.player.PlaybackController
+import com.omako.asmr.ui.components.EmptyStateView
 import com.omako.asmr.ui.components.WorkCard
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -423,7 +425,21 @@ fun PlaylistsScreen(
                 ) {
                     when {
                         state.isLoading && state.playlists.isEmpty() -> CircularProgressIndicator(color = palette.accent, modifier = Modifier.align(Alignment.Center))
-                        state.error != null -> Text(state.error ?: "", color = palette.textSecondary, modifier = Modifier.align(Alignment.Center).padding(20.dp))
+                        state.error != null -> EmptyStateView(
+                            icon = Icons.Default.PlaylistPlay,
+                            title = "Could not load playlists",
+                            subtitle = state.error,
+                            actionLabel = "Retry",
+                            onAction = { viewModel.loadPlaylists() },
+                            isError = true
+                        )
+                        state.playlists.isEmpty() -> EmptyStateView(
+                            icon = Icons.Default.PlaylistPlay,
+                            title = "No playlists yet",
+                            subtitle = "Create a playlist with the + button below.",
+                            actionLabel = "Refresh",
+                            onAction = { viewModel.loadPlaylists() }
+                        )
                         else -> {
                             LazyColumn(
                                 state = viewModel.playlistsListState,

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -57,6 +58,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -70,8 +72,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -536,17 +540,42 @@ fun WorkDetailScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(220.dp)
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .height(232.dp)
+                                        .clip(RoundedCornerShape(16.dp))
                                         .background(palette.bgSurface)
+                                        .border(1.dp, palette.border, RoundedCornerShape(16.dp))
                                         .clickable { viewModel.openCoverLightbox() }
                                 ) {
+                                    // Ambient blurred hero backdrop behind cover
+                                    AsyncImage(
+                                        model = work.mainCoverUrl.ifBlank { work.samCoverUrl },
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .blur(28.dp)
+                                            .alpha(0.32f)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    listOf(
+                                                        palette.bgMain.copy(alpha = 0.2f),
+                                                        palette.bgMain.copy(alpha = 0.72f)
+                                                    )
+                                                )
+                                            )
+                                    )
                                     AsyncImage(
                                         model = work.mainCoverUrl.ifBlank { work.samCoverUrl },
                                         contentDescription = displayTitle,
                                         contentScale = ContentScale.Fit,
                                         modifier = Modifier
                                             .fillMaxSize()
+                                            .padding(8.dp)
+                                            .clip(RoundedCornerShape(10.dp))
                                             .then(if (config.blurCovers) Modifier.blur(20.dp) else Modifier)
                                     )
                                     Row(
@@ -785,35 +814,68 @@ fun WorkDetailScreen(
                             }
                         }
 
-                        // Tree Rows
-                        items(treeRows, key = { it.first.id }) { (node, depth) ->
-                            val isExpanded = expandedFolders[node.id] ?: true
-                            val isSaved = savedPaths.contains(node.relPath)
-                            val nodeDisplayName = if (state.translateTree) {
-                                state.translatedMap[node.title] ?: node.title
-                            } else node.title
-
-                            TrackTreeRow(
-                                node = node,
-                                depth = if (state.flatMode) 0 else depth,
-                                displayName = nodeDisplayName,
-                                isExpanded = isExpanded,
-                                isSaved = isSaved,
-                                showDuration = state.isOfflineView,
-                                onToggleExpand = { expandedFolders[node.id] = !isExpanded },
-                                onClick = {
-                                    when (node.type) {
-                                        TrackNodeType.FOLDER -> expandedFolders[node.id] = !isExpanded
-                                        TrackNodeType.AUDIO -> viewModel.playTrack(node)
-                                        TrackNodeType.IMAGE -> viewModel.openImage(node)
-                                        TrackNodeType.TEXT -> viewModel.openTextNode(node, context)
-                                        else -> onToast("Unsupported file type")
+                        // Scrollable Bounded Folder Tree
+                        item {
+                            Surface(
+                                color = palette.bgSidebar.copy(alpha = 0.65f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+                            ) {
+                                if (treeRows.isEmpty()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 28.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (state.filterText.isBlank()) "No files available" else "No matching files",
+                                            color = palette.textMuted,
+                                            fontSize = 13.sp
+                                        )
                                     }
-                                },
-                                onPlayNext = { viewModel.playNext(node); onToast("Playing next: ${node.title}") },
-                                onAddToQueue = { viewModel.addToQueue(node); onToast("Added to queue") },
-                                onDownload = { viewModel.downloadSingle(node, onToast) }
-                            )
+                                } else {
+                                    LazyColumn(
+                                        contentPadding = PaddingValues(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 160.dp, max = 420.dp)
+                                    ) {
+                                        items(treeRows, key = { it.first.id }) { (node, depth) ->
+                                            val isExpanded = expandedFolders[node.id] ?: true
+                                            val isSaved = savedPaths.contains(node.relPath)
+                                            val nodeDisplayName = if (state.translateTree) {
+                                                state.translatedMap[node.title] ?: node.title
+                                            } else node.title
+
+                                            TrackTreeRow(
+                                                node = node,
+                                                depth = if (state.flatMode) 0 else depth,
+                                                displayName = nodeDisplayName,
+                                                isExpanded = isExpanded,
+                                                isSaved = isSaved,
+                                                showDuration = state.isOfflineView,
+                                                onToggleExpand = { expandedFolders[node.id] = !isExpanded },
+                                                onClick = {
+                                                    when (node.type) {
+                                                        TrackNodeType.FOLDER -> expandedFolders[node.id] = !isExpanded
+                                                        TrackNodeType.AUDIO -> viewModel.playTrack(node)
+                                                        TrackNodeType.IMAGE -> viewModel.openImage(node)
+                                                        TrackNodeType.TEXT -> viewModel.openTextNode(node, context)
+                                                        else -> onToast("Unsupported file type")
+                                                    }
+                                                },
+                                                onPlayNext = { viewModel.playNext(node); onToast("Playing next: ${node.title}") },
+                                                onAddToQueue = { viewModel.addToQueue(node); onToast("Added to queue") },
+                                                onDownload = { viewModel.downloadSingle(node, onToast) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

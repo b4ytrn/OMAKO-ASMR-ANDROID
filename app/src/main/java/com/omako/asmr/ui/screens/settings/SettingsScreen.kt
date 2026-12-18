@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,7 +31,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -431,7 +431,7 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Server & Account
-            SectionHeader("Server & Account")
+            SettingsSectionCard("Server & Account") {
             OutlinedTextField(
                 value = serverUrlInput,
                 onValueChange = { serverUrlInput = it },
@@ -533,10 +533,10 @@ fun SettingsScreen(
                 ) { Text("Sign In with JWT", color = palette.accent) }
             }
 
-            HorizontalDivider(color = palette.border)
+            }
 
             // Appearance: Dark Themes
-            SectionHeader("Theme (${OmakoPalettes.all.size} Dark Palettes)")
+            SettingsSectionCard("Theme (${OmakoPalettes.all.size} Dark Palettes)") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OmakoPalettes.all.chunked(2).forEach { pair ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -570,10 +570,10 @@ fun SettingsScreen(
                 }
             }
 
-            HorizontalDivider(color = palette.border)
+            }
 
             // Translation & Behavior
-            SectionHeader("Language, Playback & Translation")
+            SettingsSectionCard("Language, Playback & Translation") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("UI Language:", color = palette.textSecondary, fontSize = 13.sp, modifier = Modifier.weight(1f))
                 listOf("en" to "English", "id" to "Indonesia").forEach { (code, label) ->
@@ -625,9 +625,6 @@ fun SettingsScreen(
             SettingsSwitch("Translate File Tree by Default", config.translateTreeDefault) { v ->
                 viewModel.updateConfig { it.copy(translateTreeDefault = v) }
             }
-            SettingsSwitch("Compatibility Audio Engine (ExoPlayer)", config.useCompatibilityAudioEngine) { v ->
-                viewModel.updateConfig { it.copy(useCompatibilityAudioEngine = v) }
-            }
             SettingsSwitch("Floating Desktop Lyrics (Overlay)", config.floatingLyricsEnabled) { enabled ->
                 if (enabled && !Settings.canDrawOverlays(context)) {
                     pendingOverlayEnable = true
@@ -638,10 +635,10 @@ fun SettingsScreen(
                 }
             }
 
-            HorizontalDivider(color = palette.border)
+            }
 
             // Storage & Downloads
-            SectionHeader("Storage & Downloads")
+            SettingsSectionCard("Storage & Downloads") {
             Text(
                 text = if (config.downloadsTreeUri.isBlank()) "Default: ${viewModel.defaultDownloadsPath()}"
                 else "SAF Folder: ${config.downloadsTreeUri}",
@@ -700,10 +697,10 @@ fun SettingsScreen(
                 }
             }
 
-            HorizontalDivider(color = palette.border)
+            }
 
             // Privacy & Security
-            SectionHeader("Privacy & App Lock")
+            SettingsSectionCard("Privacy & App Lock") {
             SettingsSwitch("Blur Covers", config.blurCovers) { v ->
                 viewModel.updateConfig { it.copy(blurCovers = v) }
             }
@@ -731,10 +728,10 @@ fun SettingsScreen(
                 }
             }
 
-            HorizontalDivider(color = palette.border)
+            }
 
             // Config Backup & Restore (survives uninstall / reinstall)
-            SectionHeader("Config Backup & Restore")
+            SettingsSectionCard("Config Backup & Restore") {
             Text(
                 text = "Android erases internal app storage on uninstall. Export a JSON backup to restore your server, login, theme, FX presets, and playback history after reinstalling.",
                 color = palette.textSecondary,
@@ -756,10 +753,10 @@ fun SettingsScreen(
                 }
             }
 
-            HorizontalDivider(color = palette.border)
+            }
 
             // App Update (GitHub Nightly)
-            SectionHeader("App Update (GitHub Nightly)")
+            SettingsSectionCard("App Update (GitHub Nightly)") {
             SettingsSwitch("Auto-check Update (Daily)", config.autoCheckUpdate) { v ->
                 viewModel.updateConfig { it.copy(autoCheckUpdate = v) }
             }
@@ -829,15 +826,34 @@ fun SettingsScreen(
                 }
             }
 
+            }
+
             Spacer(Modifier.height(24.dp))
         }
     }
 }
 
 @Composable
-private fun SectionHeader(title: String) {
+private fun SettingsSectionCard(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
     val palette = LocalOmakoPalette.current
-    Text(title, color = palette.accent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+    Surface(
+        color = palette.bgSurface,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(title, color = palette.accent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            content()
+        }
+    }
 }
 
 @Composable

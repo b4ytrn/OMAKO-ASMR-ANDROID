@@ -26,6 +26,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -69,6 +71,7 @@ import com.omako.asmr.domain.model.DownloadStatus
 import com.omako.asmr.domain.model.DownloadTask
 import com.omako.asmr.download.DownloadQueueCoordinator
 import com.omako.asmr.player.PlaybackController
+import com.omako.asmr.ui.components.EmptyStateView
 import com.omako.asmr.ui.components.PillBadge
 import com.omako.asmr.ui.components.WorkCard
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -327,9 +330,13 @@ fun DownloadsScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 if (offlineWorks.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("No downloaded works yet", color = palette.textMuted, fontSize = 14.sp)
-                    }
+                    EmptyStateView(
+                        icon = Icons.Default.Download,
+                        title = "No downloaded works yet",
+                        subtitle = "Downloaded audio & bonus images will appear here for offline playback.",
+                        actionLabel = "Rescan Folder",
+                        onAction = { viewModel.rescan(); onToast("Rescanned offline library") }
+                    )
                 } else {
                     LazyVerticalGrid(
                         state = viewModel.offlineGridState,
@@ -386,9 +393,11 @@ fun DownloadsScreen(
             }
 
             if (tasks.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("Download queue is empty", color = palette.textMuted, fontSize = 14.sp)
-                }
+                EmptyStateView(
+                    icon = Icons.Default.DownloadDone,
+                    title = "Download queue is empty",
+                    subtitle = "Select files from any work to queue them here."
+                )
             } else {
                 LazyColumn(
                     state = viewModel.queueListState,

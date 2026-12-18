@@ -74,6 +74,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -680,6 +681,7 @@ fun AudioFxSheet(
     val palette = LocalOmakoPalette.current
     var showSaveDialog by remember { mutableStateOf(false) }
     var presetNameInput by remember { mutableStateOf("") }
+    var selectedFxTab by remember { mutableIntStateOf(0) }
 
     if (showSaveDialog) {
         AlertDialog(
@@ -727,145 +729,190 @@ fun AudioFxSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("ASMR Audio FX (libmpv)", color = palette.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text("ASMR Audio FX", color = palette.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 Row {
                     TextButton(onClick = { showSaveDialog = true }) { Text("Save Preset", color = palette.accent) }
                     TextButton(onClick = onReset) { Text("Reset", color = palette.danger) }
                 }
             }
 
-            // Preset chips
-            Text("Presets", color = palette.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            val allPresets = BuiltInAudioFxPresets.all + customPresets
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                allPresets.chunked(3).forEach { rowItems ->
+            // Compact 3-tab switcher
+            val fxTabs = listOf("Presets & EQ", "Boost & Comp", "Spatial & Echo")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                fxTabs.forEachIndexed { idx, label ->
+                    val selected = selectedFxTab == idx
+                    Surface(
+                        color = if (selected) palette.accentDim else palette.bgElevated,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .border(
+                                1.dp,
+                                if (selected) palette.accent else palette.border,
+                                RoundedCornerShape(10.dp)
+                            )
+                            .clickable { selectedFxTab = idx }
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (selected) palette.accent else palette.textSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            when (selectedFxTab) {
+                0 -> {
+                    // Preset chips
+                    Text("Presets", color = palette.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    val allPresets = BuiltInAudioFxPresets.all + customPresets
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        allPresets.chunked(3).forEach { rowItems ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                rowItems.forEach { preset ->
+                                    val active = fxState.presetKey == preset.key
+                                    Surface(
+                                        color = if (active) palette.accentDim else palette.bgElevated,
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .border(1.dp, if (active) palette.accent else palette.border, RoundedCornerShape(8.dp))
+                                            .clickable { onApplyPreset(preset) }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = preset.displayName,
+                                                color = if (active) palette.accent else palette.textPrimary,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (!preset.isBuiltIn) {
+                                                Icon(
+                                                    Icons.Default.Close,
+                                                    contentDescription = "Delete preset",
+                                                    tint = palette.danger,
+                                                    modifier = Modifier
+                                                        .size(14.dp)
+                                                        .clickable { onDeleteCustomPreset(preset.key) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = palette.border)
+
+                    // 3-Band EQ
+                    FxSliderRow("Bass (140 Hz)", "%+.1f dB".format(fxState.eqBassDb), fxState.eqBassDb, -6f..8f) {
+                        onUpdateFx(fxState.copy(presetKey = "custom", eqBassDb = (it * 2f).roundToInt() / 2f))
+                    }
+                    FxSliderRow("Whisper / Mid (2.4 kHz)", "%+.1f dB".format(fxState.eqMidDb), fxState.eqMidDb, -6f..8f) {
+                        onUpdateFx(fxState.copy(presetKey = "custom", eqMidDb = (it * 2f).roundToInt() / 2f))
+                    }
+                    FxSliderRow("Treble / De-Ess (7.5 kHz)", "%+.1f dB".format(fxState.eqTrebleDb), fxState.eqTrebleDb, -8f..6f) {
+                        onUpdateFx(fxState.copy(presetKey = "custom", eqTrebleDb = (it * 2f).roundToInt() / 2f))
+                    }
+                }
+
+                1 -> {
+                    FxSliderRow("Whisper Compressor", "${(fxState.compAmount * 100).roundToInt()}%", fxState.compAmount, 0f..1f) {
+                        onUpdateFx(fxState.copy(presetKey = "custom", compAmount = it))
+                    }
+                    FxSliderRow("Volume Boost", "+%.1f dB".format(fxState.boostDb), fxState.boostDb, 0f..25f) {
+                        onUpdateFx(fxState.copy(presetKey = "custom", boostDb = (it * 2f).roundToInt() / 2f))
+                    }
+                    FxSwitchRow("Night Limiter (Anti-Kaget)", fxState.limiterEnabled) {
+                        onUpdateFx(fxState.copy(presetKey = "custom", limiterEnabled = it))
+                    }
+
+                    HorizontalDivider(color = palette.border)
+
+                    FxSwitchRow("Layered ASMR", fxState.layeredEnabled) {
+                        onUpdateFx(fxState.copy(presetKey = "custom", layeredEnabled = it))
+                    }
+                    if (fxState.layeredEnabled) {
+                        FxSliderRow("Layer Delay", "${fxState.layeredDelayMs} ms", fxState.layeredDelayMs.toFloat(), 5f..350f) {
+                            onUpdateFx(fxState.copy(presetKey = "custom", layeredDelayMs = it.roundToInt()))
+                        }
+                        FxSliderRow("Dry Level", "%.2f".format(fxState.layeredDry), fxState.layeredDry, 0.50f..1.00f) {
+                            onUpdateFx(fxState.copy(presetKey = "custom", layeredDry = it))
+                        }
+                        FxSliderRow("Layer Gain", "%.2f".format(fxState.layeredGain), fxState.layeredGain, 0.10f..1.00f) {
+                            onUpdateFx(fxState.copy(presetKey = "custom", layeredGain = it))
+                        }
+                    }
+                }
+
+                else -> {
+                    FxSliderRow("3D Binaural Width", "%.2fx".format(fxState.spatialWidth), fxState.spatialWidth, 0.50f..2.00f) {
+                        onUpdateFx(fxState.copy(presetKey = "custom", spatialWidth = it))
+                    }
+                    FxSliderRow("Pitch + Formant", "%+.1f st".format(fxState.pitchSemitones), fxState.pitchSemitones, -4f..4f) {
+                        onUpdateFx(fxState.copy(presetKey = "custom", pitchSemitones = (it * 2f).roundToInt() / 2f))
+                    }
+                    FxSliderRow("Playback Speed", "%.2fx".format(fxState.speed), fxState.speed, 0.75f..1.35f) {
+                        onUpdateFx(fxState.copy(presetKey = "custom", speed = (it * 20f).roundToInt() / 20f))
+                    }
+
+                    HorizontalDivider(color = palette.border)
+
+                    Text("Echo / Reverb", color = palette.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                        rowItems.forEach { preset ->
-                            val active = fxState.presetKey == preset.key
+                        EchoMode.entries.forEach { mode ->
+                            val selected = fxState.echoMode == mode
                             Surface(
-                                color = if (active) palette.accentDim else palette.bgElevated,
+                                color = if (selected) palette.accentDim else palette.bgElevated,
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .border(1.dp, if (active) palette.accent else palette.border, RoundedCornerShape(8.dp))
-                                    .clickable { onApplyPreset(preset) }
+                                    .border(1.dp, if (selected) palette.accent else palette.border, RoundedCornerShape(8.dp))
+                                    .clickable { onUpdateFx(fxState.copy(presetKey = "custom", echoMode = mode)) }
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = preset.displayName,
-                                        color = if (active) palette.accent else palette.textPrimary,
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (!preset.isBuiltIn) {
-                                        Icon(
-                                            Icons.Default.Close,
-                                            contentDescription = "Delete preset",
-                                            tint = palette.danger,
-                                            modifier = Modifier
-                                                .size(14.dp)
-                                                .clickable { onDeleteCustomPreset(preset.key) }
-                                        )
-                                    }
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
+                                    Text(mode.label, color = if (selected) palette.accent else palette.textPrimary, fontSize = 11.sp)
                                 }
                             }
                         }
-                        repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
                     }
-                }
-            }
-
-            HorizontalDivider(color = palette.border)
-
-            // Layered ASMR
-            FxSwitchRow("Layered ASMR", fxState.layeredEnabled) {
-                onUpdateFx(fxState.copy(presetKey = "custom", layeredEnabled = it))
-            }
-            if (fxState.layeredEnabled) {
-                FxSliderRow("Layer Delay", "${fxState.layeredDelayMs} ms", fxState.layeredDelayMs.toFloat(), 5f..350f) {
-                    onUpdateFx(fxState.copy(presetKey = "custom", layeredDelayMs = it.roundToInt()))
-                }
-                FxSliderRow("Dry Level", "%.2f".format(fxState.layeredDry), fxState.layeredDry, 0.50f..1.00f) {
-                    onUpdateFx(fxState.copy(presetKey = "custom", layeredDry = it))
-                }
-                FxSliderRow("Layer Gain", "%.2f".format(fxState.layeredGain), fxState.layeredGain, 0.10f..1.00f) {
-                    onUpdateFx(fxState.copy(presetKey = "custom", layeredGain = it))
-                }
-            }
-
-            // 3-Band EQ
-            FxSliderRow("Bass (140 Hz)", "%+.1f dB".format(fxState.eqBassDb), fxState.eqBassDb, -6f..8f) {
-                onUpdateFx(fxState.copy(presetKey = "custom", eqBassDb = (it * 2f).roundToInt() / 2f))
-            }
-            FxSliderRow("Whisper / Mid (2.4 kHz)", "%+.1f dB".format(fxState.eqMidDb), fxState.eqMidDb, -6f..8f) {
-                onUpdateFx(fxState.copy(presetKey = "custom", eqMidDb = (it * 2f).roundToInt() / 2f))
-            }
-            FxSliderRow("Treble / De-Ess (7.5 kHz)", "%+.1f dB".format(fxState.eqTrebleDb), fxState.eqTrebleDb, -8f..6f) {
-                onUpdateFx(fxState.copy(presetKey = "custom", eqTrebleDb = (it * 2f).roundToInt() / 2f))
-            }
-
-            // Compressor & Boost & Limiter
-            FxSliderRow("Whisper Compressor", "${(fxState.compAmount * 100).roundToInt()}%", fxState.compAmount, 0f..1f) {
-                onUpdateFx(fxState.copy(presetKey = "custom", compAmount = it))
-            }
-            FxSliderRow("Volume Boost", "+%.1f dB".format(fxState.boostDb), fxState.boostDb, 0f..25f) {
-                onUpdateFx(fxState.copy(presetKey = "custom", boostDb = (it * 2f).roundToInt() / 2f))
-            }
-            FxSwitchRow("Night Limiter (Anti-Kaget)", fxState.limiterEnabled) {
-                onUpdateFx(fxState.copy(presetKey = "custom", limiterEnabled = it))
-            }
-
-            // Spatial, Pitch, Speed
-            FxSliderRow("3D Binaural Width", "%.2fx".format(fxState.spatialWidth), fxState.spatialWidth, 0.50f..2.00f) {
-                onUpdateFx(fxState.copy(presetKey = "custom", spatialWidth = it))
-            }
-            FxSliderRow("Pitch + Formant", "%+.1f st".format(fxState.pitchSemitones), fxState.pitchSemitones, -4f..4f) {
-                onUpdateFx(fxState.copy(presetKey = "custom", pitchSemitones = (it * 2f).roundToInt() / 2f))
-            }
-            FxSliderRow("Playback Speed", "%.2fx".format(fxState.speed), fxState.speed, 0.75f..1.35f) {
-                onUpdateFx(fxState.copy(presetKey = "custom", speed = (it * 20f).roundToInt() / 20f))
-            }
-
-            // Echo Mode
-            Text("Echo / Reverb", color = palette.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                EchoMode.entries.forEach { mode ->
-                    val selected = fxState.echoMode == mode
-                    Surface(
-                        color = if (selected) palette.accentDim else palette.bgElevated,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .border(1.dp, if (selected) palette.accent else palette.border, RoundedCornerShape(8.dp))
-                            .clickable { onUpdateFx(fxState.copy(presetKey = "custom", echoMode = mode)) }
-                    ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
-                            Text(mode.label, color = if (selected) palette.accent else palette.textPrimary, fontSize = 11.sp)
+                    if (fxState.echoMode == EchoMode.CUSTOM) {
+                        FxSliderRow("Echo Delay", "${fxState.echoDelayMs} ms", fxState.echoDelayMs.toFloat(), 20f..400f) {
+                            onUpdateFx(fxState.copy(presetKey = "custom", echoDelayMs = it.roundToInt()))
+                        }
+                        FxSliderRow("Echo Decay", "%.2f".format(fxState.echoDecay), fxState.echoDecay, 0.05f..0.80f) {
+                            onUpdateFx(fxState.copy(presetKey = "custom", echoDecay = it))
+                        }
+                        FxSliderRow("In Gain", "%.2f".format(fxState.echoInGain), fxState.echoInGain, 0.50f..1.00f) {
+                            onUpdateFx(fxState.copy(presetKey = "custom", echoInGain = it))
+                        }
+                        FxSliderRow("Out Gain", "%.2f".format(fxState.echoOutGain), fxState.echoOutGain, 0.50f..1.00f) {
+                            onUpdateFx(fxState.copy(presetKey = "custom", echoOutGain = it))
+                        }
+                        FxSliderRow("Tap2 Ratio", "%.2f".format(fxState.echoTap2Ratio), fxState.echoTap2Ratio, 0.00f..1.00f) {
+                            onUpdateFx(fxState.copy(presetKey = "custom", echoTap2Ratio = it))
                         }
                     }
-                }
-            }
-            if (fxState.echoMode == EchoMode.CUSTOM) {
-                FxSliderRow("Echo Delay", "${fxState.echoDelayMs} ms", fxState.echoDelayMs.toFloat(), 20f..400f) {
-                    onUpdateFx(fxState.copy(presetKey = "custom", echoDelayMs = it.roundToInt()))
-                }
-                FxSliderRow("Echo Decay", "%.2f".format(fxState.echoDecay), fxState.echoDecay, 0.05f..0.80f) {
-                    onUpdateFx(fxState.copy(presetKey = "custom", echoDecay = it))
-                }
-                FxSliderRow("In Gain", "%.2f".format(fxState.echoInGain), fxState.echoInGain, 0.50f..1.00f) {
-                    onUpdateFx(fxState.copy(presetKey = "custom", echoInGain = it))
-                }
-                FxSliderRow("Out Gain", "%.2f".format(fxState.echoOutGain), fxState.echoOutGain, 0.50f..1.00f) {
-                    onUpdateFx(fxState.copy(presetKey = "custom", echoOutGain = it))
-                }
-                FxSliderRow("Tap2 Ratio", "%.2f".format(fxState.echoTap2Ratio), fxState.echoTap2Ratio, 0.00f..1.00f) {
-                    onUpdateFx(fxState.copy(presetKey = "custom", echoTap2Ratio = it))
                 }
             }
         }
@@ -1143,6 +1190,73 @@ fun PinLockOverlay(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun EmptyStateView(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String? = null,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+    isError: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalOmakoPalette.current
+    val tint = if (isError) palette.danger else palette.accent
+    Box(
+        modifier = modifier.fillMaxSize().padding(28.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(tint.copy(alpha = 0.12f))
+                    .border(1.dp, tint.copy(alpha = 0.35f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+            Text(
+                text = title,
+                color = if (isError) palette.danger else palette.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    color = palette.textSecondary,
+                    fontSize = 12.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+            }
+            if (!actionLabel.isNullOrBlank() && onAction != null) {
+                Spacer(Modifier.height(2.dp))
+                Button(
+                    onClick = onAction,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.bgElevated,
+                        contentColor = palette.accent
+                    ),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(actionLabel, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }

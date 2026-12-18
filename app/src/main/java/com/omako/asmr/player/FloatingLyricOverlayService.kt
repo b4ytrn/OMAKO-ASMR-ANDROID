@@ -17,6 +17,7 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.MotionEvent
@@ -128,10 +129,12 @@ class FloatingLyricOverlayService : Service() {
         }
         layoutParams = params
 
-        val bg = GradientDrawable().apply {
-            setColor(0xE60A0B10.toInt())
-            cornerRadius = dp(18f)
-            setStroke(dpInt(1.2f).coerceAtLeast(1), 0xFF38BDF8.toInt())
+        val bg = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0xEC11141E.toInt(), 0xEC090B10.toInt())
+        ).apply {
+            cornerRadius = dp(20f)
+            setStroke(dpInt(1.0f).coerceAtLeast(1), 0x6638BDF8)
         }
         pillBackground = bg
 
@@ -139,8 +142,19 @@ class FloatingLyricOverlayService : Service() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = bg
-            elevation = dp(8f)
-            setPadding(dpInt(14f), dpInt(9f), dpInt(10f), dpInt(9f))
+            elevation = dp(12f)
+            setPadding(dpInt(12f), dpInt(10f), dpInt(10f), dpInt(10f))
+        }
+
+        val accentBarBg = GradientDrawable().apply {
+            cornerRadius = dp(4f)
+            setColor(0xFF38BDF8.toInt())
+        }
+        val accentBar = View(this).apply {
+            background = accentBarBg
+            layoutParams = LinearLayout.LayoutParams(dpInt(3.5f).coerceAtLeast(3), dpInt(22f)).apply {
+                marginEnd = dpInt(10f)
+            }
         }
 
         val tv = TextView(this).apply {
@@ -149,7 +163,8 @@ class FloatingLyricOverlayService : Service() {
             maxLines = 4
             ellipsize = TextUtils.TruncateAt.END
             gravity = Gravity.CENTER
-            setLineSpacing(dp(2f), 1.05f)
+            setLineSpacing(dp(3f), 1.06f)
+            setShadowLayer(dp(2f), 0f, dp(1f), 0x88000000.toInt())
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             text = "OMAKO ASMR"
         }
@@ -157,18 +172,19 @@ class FloatingLyricOverlayService : Service() {
 
         val closeBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(0x26FFFFFF)
+            setColor(0x1EFFFFFF)
+            setStroke(1, 0x28FFFFFF)
         }
         val closeBtn = TextView(this).apply {
             text = "✕"
-            setTextColor(0xFFD0D8E8.toInt())
-            textSize = 12f
+            setTextColor(0xFFB8C2D4.toInt())
+            textSize = 11f
             gravity = Gravity.CENTER
             background = closeBg
-            minWidth = dpInt(26f)
-            minHeight = dpInt(26f)
-            val lp = LinearLayout.LayoutParams(dpInt(26f), dpInt(26f)).apply {
-                marginStart = dpInt(10f)
+            minWidth = dpInt(24f)
+            minHeight = dpInt(24f)
+            val lp = LinearLayout.LayoutParams(dpInt(24f), dpInt(24f)).apply {
+                marginStart = dpInt(8f)
             }
             layoutParams = lp
             isClickable = true
@@ -181,6 +197,7 @@ class FloatingLyricOverlayService : Service() {
             }
         }
 
+        container.addView(accentBar)
         container.addView(tv)
         container.addView(closeBtn)
 
@@ -287,13 +304,24 @@ class FloatingLyricOverlayService : Service() {
 
                 if (lastThemeKey != render.themeKey) {
                     lastThemeKey = render.themeKey
-                    val bgInt = (palette.bgSidebar.toArgb() and 0x00FFFFFF) or 0xE6000000.toInt()
-                    bg.setColor(bgInt)
-                    bg.setStroke(dpInt(1.2f).coerceAtLeast(1), accentInt)
+                    val topBg = (palette.bgElevated.toArgb() and 0x00FFFFFF) or 0xEC000000.toInt()
+                    val botBg = (palette.bgSidebar.toArgb() and 0x00FFFFFF) or 0xEC000000.toInt()
+                    val softBorder = (accentInt and 0x00FFFFFF) or 0x66000000
+                    bg.colors = intArrayOf(topBg, botBg)
+                    bg.setStroke(dpInt(1.0f).coerceAtLeast(1), softBorder)
+                    accentBarBg.setColor(accentInt)
+                    closeBtn.setTextColor(mutedInt)
                 }
 
                 tv.textSize = (render.lyricsFontSizeSp - 1).coerceIn(12, 20).toFloat()
-                tv.text = formatOverlayText(render, primaryInt, accentInt, mutedInt)
+                val formatted = formatOverlayText(render, primaryInt, accentInt, mutedInt)
+                if (tv.text.toString() != formatted.toString()) {
+                    tv.alpha = 0.72f
+                    tv.text = formatted
+                    tv.animate().alpha(1f).setDuration(150L).start()
+                } else {
+                    tv.text = formatted
+                }
             }
         }
     }
@@ -347,6 +375,8 @@ class FloatingLyricOverlayService : Service() {
             builder.append(trans)
             if (render.lyricsMode == "translated") {
                 builder.setSpan(StyleSpan(Typeface.BOLD), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            } else {
+                builder.setSpan(RelativeSizeSpan(0.92f), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             builder.setSpan(ForegroundColorSpan(accentColor), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }

@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Translate
@@ -62,6 +63,7 @@ import com.omako.asmr.data.repository.WorkDetailRepository
 import com.omako.asmr.domain.model.PlaybackHistoryItem
 import com.omako.asmr.domain.parser.LocalAudioDurationReader
 import com.omako.asmr.player.PlaybackController
+import com.omako.asmr.ui.components.EmptyStateView
 import com.omako.asmr.ui.components.PillBadge
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -211,9 +213,11 @@ fun HistoryScreen(
         }
 
         if (history.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("No playback history yet", color = palette.textMuted, fontSize = 14.sp)
-            }
+            EmptyStateView(
+                icon = Icons.Default.History,
+                title = "No playback history yet",
+                subtitle = "Works you play will appear here so you can resume anytime."
+            )
         } else {
             LazyColumn(
                 state = viewModel.listState,

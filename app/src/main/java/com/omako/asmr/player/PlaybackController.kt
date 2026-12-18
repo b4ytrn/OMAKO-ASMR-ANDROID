@@ -82,7 +82,7 @@ data class PlayerUiState(
 @Singleton
 class PlaybackController @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val engine: MpvAudioEngine,
+    private val engine: ExoAudioEngine,
     private val configRepository: ConfigRepository,
     private val historyRepository: HistoryRepository,
     private val offlineScannerRepository: OfflineScannerRepository,
@@ -98,6 +98,10 @@ class PlaybackController @Inject constructor(
     private var lastHistorySaveTimeMs = 0L
     private var sleepJob: Job? = null
     private var lyricLoadJob: Job? = null
+    private var fxSaveJob: Job? = null
+    private var hasLoadedInitialFx = false
+    @Volatile
+    private var latestFxState: AudioFxState = AudioFxState()
     private var lastConfig: AppConfig = AppConfig()
     private val shuffleHistory = ArrayDeque<Int>()
     private var handlingAutoAdvance = false
@@ -112,10 +116,13 @@ class PlaybackController @Inject constructor(
                 val prevOffset = lastConfig.subtitleOffsetMs
                 val prevFloating = lastConfig.floatingLyricsEnabled
                 lastConfig = cfg
-                engine.setForceCompatibilityEngine(cfg.useCompatibilityAudioEngine)
                 val fx = cfg.toAudioFxState()
-                _state.update { it.copy(fxState = fx) }
-                engine.applyFx(fx)
+                if (!hasLoadedInitialFx || (fxSaveJob?.isActive != true && fx != latestFxState)) {
+                    hasLoadedInitialFx = true
+                    latestFxState = fx
+                    _state.update { it.copy(fxState = fx) }
+                    engine.applyFx(fx)
+                }
 
                 if (prevOffset != cfg.subtitleOffsetMs) {
                     refreshActiveLyricIndex(_state.value.positionMs)
@@ -349,10 +356,14 @@ class PlaybackController @Inject constructor(
     }
 
     fun updateFxState(newState: AudioFxState) {
+        hasLoadedInitialFx = true
+        latestFxState = newState
         _state.update { it.copy(fxState = newState) }
         engine.applyFx(newState)
-        scope.launch {
-            configRepository.update { cfg -> cfg.withAudioFxState(newState) }
+        fxSaveJob?.cancel()
+        fxSaveJob = scope.launch {
+            delay(150L)
+            configRepository.update { cfg -> cfg.withAudioFxState(latestFxState) }
         }
     }
 

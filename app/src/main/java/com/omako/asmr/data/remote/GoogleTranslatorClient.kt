@@ -3,6 +3,9 @@ package com.omako.asmr.data.remote
 import com.omako.asmr.core.storage.StoragePathResolver
 import com.omako.asmr.domain.parser.LrcDocument
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -39,11 +42,20 @@ class GoogleTranslatorClient @Inject constructor(
 
     // Concurrency of 2 for background downloaded subtitle translation jobs to avoid HTTP 429
     private val downloadTranslateSemaphore = Semaphore(2)
+    // Concurrency of 3 for interactive/live translation batches
+    private val liveBatchSemaphore = Semaphore(3)
+
+    private val memoryTextCache = object : LinkedHashMap<String, String>(512, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > 500
+    }
+    private val memoryLinesCache = object : LinkedHashMap<String, List<String>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<String>>?): Boolean = size > 24
+    }
 
     companion object {
         const val MAX_BATCH_LINES = 25
         const val MAX_BATCH_CHARS = 1400
-        const val BATCH_DELAY_MS = 250L
+        const val BATCH_DELAY_MS = 120L
     }
 
     suspend fun translateDocument(
@@ -86,11 +98,14 @@ class GoogleTranslatorClient @Inject constructor(
         }
 
         if (uncached.isNotEmpty()) {
-            val translated = translateBatched(uncached, sourceLang = "auto", targetLang = targetLang)
+            val translated = translateBatchedWithStatus(uncached, sourceLang = "auto", targetLang = targetLang)
             uncached.forEachIndexed { idx, original ->
-                val trans = translated.getOrNull(idx) ?: original
+                val pair = translated.getOrNull(idx)
+                val trans = pair?.first ?: original
                 result[original] = trans
-                writeSingleTextCache(original, targetLang, trans)
+                if (pair?.second == true) {
+                    writeSingleTextCache(original, targetLang, trans)
+                }
             }
         }
         result
@@ -118,28 +133,29 @@ class GoogleTranslatorClient @Inject constructor(
             lines to "auto"
         }
 
-        val translated = translateBatched(sourceLines, sourceLang = sourceLang, targetLang = targetLang)
-        if (translated.size == lines.size) {
+        val translatedPairs = translateBatchedWithStatus(sourceLines, sourceLang = sourceLang, targetLang = targetLang)
+        val translated = translatedPairs.map { it.first }
+        if (translated.size == lines.size && translatedPairs.any { it.second }) {
             writeLinesCache(contentHash, targetLang, translated)
         }
-        translated
+        return@withContext translated
     }
 
-    private suspend fun translateBatched(
+    private suspend fun translateBatchedWithStatus(
         lines: List<String>,
         sourceLang: String,
         targetLang: String
-    ): List<String> {
-        if (lines.isEmpty()) return emptyList()
+    ): List<Pair<String, Boolean>> = coroutineScope {
+        if (lines.isEmpty()) return@coroutineScope emptyList()
         val batches = chunkLines(lines, MAX_BATCH_LINES, MAX_BATCH_CHARS)
-        val output = ArrayList<String>(lines.size)
-
-        batches.forEachIndexed { index, batch ->
-            if (index > 0) delay(BATCH_DELAY_MS)
-            val translatedBatch = translateAlignedRecursive(batch, sourceLang, targetLang)
-            output.addAll(translatedBatch)
-        }
-        return output
+        batches.mapIndexed { index, batch ->
+            async(Dispatchers.IO) {
+                liveBatchSemaphore.withPermit {
+                    if (index > 0) delay(BATCH_DELAY_MS)
+                    translateAlignedRecursive(batch, sourceLang, targetLang)
+                }
+            }
+        }.awaitAll().flatten()
     }
 
     internal fun chunkLines(
@@ -172,24 +188,28 @@ class GoogleTranslatorClient @Inject constructor(
         lines: List<String>,
         sourceLang: String,
         targetLang: String
-    ): List<String> {
+    ): List<Pair<String, Boolean>> {
         if (lines.isEmpty()) return emptyList()
         val joined = lines.joinToString("\n")
         val rawTranslated = requestTranslate(joined, sourceLang, targetLang)
         if (rawTranslated != null) {
             val split = rawTranslated.split('\n')
             if (split.size == lines.size) {
-                return split
+                return split.map { it to true }
             }
         }
 
         if (lines.size == 1) {
-            return listOf(rawTranslated?.replace("\n", " ") ?: lines.first())
+            return if (rawTranslated != null) {
+                listOf(rawTranslated.replace("\n", " ") to true)
+            } else {
+                listOf(lines.first() to false)
+            }
         }
 
         val mid = lines.size / 2
         val left = translateAlignedRecursive(lines.subList(0, mid), sourceLang, targetLang)
-        delay(100L)
+        delay(80L)
         val right = translateAlignedRecursive(lines.subList(mid, lines.size), sourceLang, targetLang)
         return left + right
     }
@@ -274,37 +294,65 @@ class GoogleTranslatorClient @Inject constructor(
     }
 
     private fun readLinesCache(contentHash: String, targetLang: String): List<String>? {
-        val file = File(storagePathResolver.getLrcCacheDir(), "${contentHash}_$targetLang.json")
+        val memKey = "${contentHash}_$targetLang"
+        synchronized(memoryLinesCache) {
+            memoryLinesCache[memKey]?.let { return it }
+        }
+        val file = File(storagePathResolver.getLrcCacheDir(), "$memKey.json")
         if (!file.exists()) return null
-        return runCatching {
+        val loaded = runCatching {
             val payload = json.decodeFromString<CachedTranslationPayload>(file.readText())
             payload.lines
-        }.getOrNull()
+        }.getOrNull() ?: return null
+        synchronized(memoryLinesCache) {
+            memoryLinesCache[memKey] = loaded
+        }
+        return loaded
     }
 
     private fun writeLinesCache(contentHash: String, targetLang: String, lines: List<String>) {
-        val file = File(storagePathResolver.getLrcCacheDir(), "${contentHash}_$targetLang.json")
+        val memKey = "${contentHash}_$targetLang"
+        synchronized(memoryLinesCache) {
+            memoryLinesCache[memKey] = lines
+        }
+        val file = File(storagePathResolver.getLrcCacheDir(), "$memKey.json")
         runCatching {
             val tmp = File(file.parentFile, "${file.name}.tmp")
             tmp.writeText(json.encodeToString(CachedTranslationPayload(contentHash, targetLang, lines)))
+            if (file.exists()) file.delete()
             tmp.renameTo(file)
         }
     }
 
     private fun readSingleTextCache(text: String, targetLang: String): String? {
         val hash = sha256("txt:$text")
-        val file = File(storagePathResolver.getLrcCacheDir(), "t_${hash}_$targetLang.json")
+        val memKey = "${hash}_$targetLang"
+        synchronized(memoryTextCache) {
+            memoryTextCache[memKey]?.let { return it }
+        }
+        val file = File(storagePathResolver.getLrcCacheDir(), "t_$memKey.json")
         if (!file.exists()) return null
-        return runCatching {
+        val loaded = runCatching {
             json.decodeFromString<CachedTranslationPayload>(file.readText()).lines.firstOrNull()
-        }.getOrNull()
+        }.getOrNull() ?: return null
+        synchronized(memoryTextCache) {
+            memoryTextCache[memKey] = loaded
+        }
+        return loaded
     }
 
     private fun writeSingleTextCache(text: String, targetLang: String, translated: String) {
         val hash = sha256("txt:$text")
-        val file = File(storagePathResolver.getLrcCacheDir(), "t_${hash}_$targetLang.json")
+        val memKey = "${hash}_$targetLang"
+        synchronized(memoryTextCache) {
+            memoryTextCache[memKey] = translated
+        }
+        val file = File(storagePathResolver.getLrcCacheDir(), "t_$memKey.json")
         runCatching {
-            file.writeText(json.encodeToString(CachedTranslationPayload(hash, targetLang, listOf(translated))))
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            tmp.writeText(json.encodeToString(CachedTranslationPayload(hash, targetLang, listOf(translated))))
+            if (file.exists()) file.delete()
+            tmp.renameTo(file)
         }
     }
 
