@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -79,6 +80,8 @@ class HistoryViewModel @Inject constructor(
     private val configRepository: ConfigRepository,
     private val translatorClient: GoogleTranslatorClient
 ) : ViewModel() {
+
+    val listState = LazyListState()
 
     val historyFlow = historyRepository.observeHistory()
     val savedIdsFlow = offlineScannerRepository.savedWorkIds
@@ -213,6 +216,7 @@ fun HistoryScreen(
             }
         } else {
             LazyColumn(
+                state = viewModel.listState,
                 contentPadding = PaddingValues(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxSize()

@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,8 +30,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.filled.AudioFile
-import androidx.compose.material.icons.filled.Backspace
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandMore
@@ -984,7 +985,7 @@ fun PinLockOverlay(
                 errorMsg = null
                 onUnlocked()
             } else {
-                errorMsg = "Incorrect PIN"
+                errorMsg = "Incorrect PIN. Try again."
                 pin = ""
             }
         }
@@ -993,53 +994,115 @@ fun PinLockOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.bgMain),
+            .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(palette.bgSidebar, palette.bgMain)
+                )
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {},
         contentAlignment = Alignment.Center
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-            modifier = Modifier.padding(24.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 28.dp, vertical = 24.dp)
         ) {
-            Icon(Icons.Default.Lock, contentDescription = null, tint = palette.accent, modifier = Modifier.size(40.dp))
-            Text("OMAKO ASMR Locked", color = palette.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .background(palette.accent.copy(alpha = 0.14f))
+                    .border(1.5.dp, palette.accent.copy(alpha = 0.45f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.Lock,
+                    contentDescription = null,
+                    tint = palette.accent,
+                    modifier = Modifier.size(32.dp)
+                )
+            }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    "OMAKO ASMR",
+                    color = palette.textPrimary,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = errorMsg ?: "Enter your 4-digit PIN to unlock",
+                    color = if (errorMsg != null) palette.danger else palette.textSecondary,
+                    fontSize = 13.sp
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.padding(vertical = 8.dp)
+            ) {
                 repeat(4) { idx ->
                     val filled = idx < pin.length
+                    val dotColor = when {
+                        errorMsg != null -> palette.danger
+                        filled -> palette.accent
+                        else -> palette.bgElevated
+                    }
+                    val dotBorder = when {
+                        errorMsg != null -> palette.danger
+                        filled -> palette.accent
+                        else -> palette.border
+                    }
                     Box(
                         modifier = Modifier
-                            .size(16.dp)
+                            .size(if (filled) 18.dp else 15.dp)
                             .clip(CircleShape)
-                            .background(if (filled) palette.accent else palette.bgElevated)
-                            .border(1.dp, palette.border, CircleShape)
+                            .background(dotColor)
+                            .border(1.5.dp, dotBorder, CircleShape)
                     )
                 }
             }
 
-            errorMsg?.let {
-                Text(it, color = palette.danger, fontSize = 13.sp)
-            }
+            Spacer(modifier = Modifier.height(6.dp))
 
+            val keySubLabels = remember {
+                mapOf(
+                    "2" to "ABC", "3" to "DEF",
+                    "4" to "GHI", "5" to "JKL", "6" to "MNO",
+                    "7" to "PQRS", "8" to "TUV", "9" to "WXYZ"
+                )
+            }
             val rows = listOf(
                 listOf("1", "2", "3"),
                 listOf("4", "5", "6"),
                 listOf("7", "8", "9"),
                 listOf("", "0", "DEL")
             )
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 rows.forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                         row.forEach { key ->
                             if (key.isEmpty()) {
-                                Spacer(modifier = Modifier.size(68.dp))
+                                Spacer(modifier = Modifier.size(72.dp))
                             } else {
                                 Surface(
-                                    color = palette.bgSurface,
+                                    color = if (key == "DEL") Color.Transparent else palette.bgSurface.copy(alpha = 0.92f),
                                     shape = CircleShape,
                                     modifier = Modifier
-                                        .size(68.dp)
-                                        .border(1.dp, palette.border, CircleShape)
+                                        .size(72.dp)
+                                        .then(
+                                            if (key == "DEL") Modifier
+                                            else Modifier.border(1.dp, palette.border, CircleShape)
+                                        )
+                                        .clip(CircleShape)
                                         .clickable {
                                             errorMsg = null
                                             if (key == "DEL") {
@@ -1051,9 +1114,29 @@ fun PinLockOverlay(
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         if (key == "DEL") {
-                                            Icon(Icons.Default.Backspace, contentDescription = "Delete", tint = palette.textSecondary)
+                                            Icon(
+                                                Icons.AutoMirrored.Filled.Backspace,
+                                                contentDescription = "Delete",
+                                                tint = palette.textSecondary,
+                                                modifier = Modifier.size(24.dp)
+                                            )
                                         } else {
-                                            Text(key, color = palette.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Text(
+                                                    text = key,
+                                                    color = palette.textPrimary,
+                                                    fontSize = 23.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                keySubLabels[key]?.let { sub ->
+                                                    Text(
+                                                        text = sub,
+                                                        color = palette.textMuted,
+                                                        fontSize = 9.sp,
+                                                        letterSpacing = 1.sp
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }

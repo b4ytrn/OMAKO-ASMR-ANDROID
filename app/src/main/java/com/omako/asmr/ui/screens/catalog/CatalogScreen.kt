@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -137,6 +139,8 @@ class CatalogViewModel @Inject constructor(
 
     val configFlow = configRepository.configFlow
     val savedIdsFlow = offlineScannerRepository.savedWorkIds
+    val gridState = LazyGridState()
+    val listState = LazyListState()
 
     private var translateTarget = "id"
 
@@ -672,6 +676,7 @@ fun CatalogScreen(
                 }
                 !state.isListMode -> {
                     LazyVerticalGrid(
+                        state = viewModel.gridState,
                         columns = GridCells.Adaptive(minSize = 160.dp),
                         contentPadding = PaddingValues(12.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -713,6 +718,7 @@ fun CatalogScreen(
                 }
                 else -> {
                     LazyColumn(
+                        state = viewModel.listState,
                         contentPadding = PaddingValues(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxSize()

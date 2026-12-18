@@ -493,6 +493,12 @@ private fun OmakoRootContent(
                     playbackController = playbackController,
                     configRepository = configRepository,
                     onOpenFx = { showFxSheet = true },
+                    onOpenWork = { workId, offline ->
+                        showFullPlayer = false
+                        navController.navigate("detail/$workId/$offline") {
+                            launchSingleTop = true
+                        }
+                    },
                     onClose = { showFullPlayer = false },
                     onToast = showToast
                 )

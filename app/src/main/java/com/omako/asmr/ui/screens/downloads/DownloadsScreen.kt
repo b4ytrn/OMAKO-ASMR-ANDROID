@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -45,7 +47,6 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -100,6 +101,15 @@ class DownloadsViewModel @Inject constructor(
 
     private val _isScanning = MutableStateFlow(false)
     val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
+
+    private val _selectedTab = MutableStateFlow(0)
+    val selectedTab: StateFlow<Int> = _selectedTab.asStateFlow()
+    val offlineGridState = LazyGridState()
+    val queueListState = LazyListState()
+
+    fun selectTab(tab: Int) {
+        _selectedTab.value = tab
+    }
 
     init {
         viewModelScope.launch {
@@ -168,7 +178,7 @@ fun DownloadsScreen(
     val translatedMap by viewModel.translatedMap.collectAsState()
     val isScanning by viewModel.isScanning.collectAsState()
 
-    var selectedTab by remember { mutableIntStateOf(0) }
+    val selectedTab by viewModel.selectedTab.collectAsState()
     var deleteConfirmTarget by remember { mutableStateOf<OfflineWorkBundle?>(null) }
     var confirmQueueAction by remember { mutableStateOf<String?>(null) }
 
@@ -244,12 +254,12 @@ fun DownloadsScreen(
         ) {
             Tab(
                 selected = selectedTab == 0,
-                onClick = { selectedTab = 0 },
+                onClick = { viewModel.selectTab(0) },
                 text = { Text("Offline Library (${offlineWorks.size})", fontSize = 13.sp) }
             )
             Tab(
                 selected = selectedTab == 1,
-                onClick = { selectedTab = 1 },
+                onClick = { viewModel.selectTab(1) },
                 text = {
                     val active = tasks.count { it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.DOWNLOADING }
                     Text("Queue ($active / ${tasks.size})", fontSize = 13.sp)
@@ -322,6 +332,7 @@ fun DownloadsScreen(
                     }
                 } else {
                     LazyVerticalGrid(
+                        state = viewModel.offlineGridState,
                         columns = GridCells.Adaptive(minSize = 160.dp),
                         contentPadding = PaddingValues(12.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -380,6 +391,7 @@ fun DownloadsScreen(
                 }
             } else {
                 LazyColumn(
+                    state = viewModel.queueListState,
                     contentPadding = PaddingValues(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize()

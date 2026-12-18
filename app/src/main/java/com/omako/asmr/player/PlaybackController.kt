@@ -412,6 +412,7 @@ class PlaybackController @Inject constructor(
             ?: return
 
         val headers = buildHeadersForSource(sourceUri)
+        _state.update { it.copy(isPlaying = true, isBuffering = true, errorMessage = null) }
         engine.load(
             uriOrUrl = sourceUri,
             headers = headers,

@@ -25,6 +25,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +45,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Forward10
@@ -126,6 +128,7 @@ fun FullPlayerScreen(
     playbackController: PlaybackController,
     configRepository: ConfigRepository,
     onOpenFx: () -> Unit,
+    onOpenWork: (Long, Boolean) -> Unit = { _, _ -> },
     onClose: () -> Unit,
     onToast: (String) -> Unit
 ) {
@@ -225,6 +228,10 @@ fun FullPlayerScreen(
             .fillMaxSize()
             .graphicsLayer { translationY = animatedDismissY }
             .background(palette.bgMain)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {}
     ) {
         // Blurred ambient cover backdrop
         if (!work?.mainCoverUrl.isNullOrBlank()) {
@@ -273,13 +280,35 @@ fun FullPlayerScreen(
                 IconButton(onClick = onClose) {
                     Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textPrimary)
                 }
-                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = work?.rjCode ?: "Now Playing",
-                        color = palette.accent,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = work != null) {
+                            work?.let { onOpenWork(it.id, it.isOffline) }
+                        }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = work?.rjCode ?: "Now Playing",
+                            color = palette.accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (work != null) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = "Open Work Detail",
+                                tint = palette.accent,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                    }
                     Text(
                         text = work?.title ?: "",
                         color = palette.textSecondary,

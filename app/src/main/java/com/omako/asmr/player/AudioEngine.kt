@@ -81,7 +81,7 @@ object AudioFxChainBuilder {
             val scale = 2.0.pow(st / 12.0)
             val newSr = (sr * scale).roundToInt().coerceAtLeast(8000)
             val invScale = (1.0 / scale).coerceIn(0.5, 2.0)
-            linearStages.add("asetrate=$newSr,aresample=$sr:resampler=soxr,atempo=${fmt(invScale)}")
+            linearStages.add("asetrate=$newSr,aresample=$sr,atempo=${fmt(invScale)}")
         }
 
         // 8. Echo / Reverb
