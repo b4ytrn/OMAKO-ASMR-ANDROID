@@ -1,15 +1,10 @@
 package com.omako.asmr.player
 
 import android.app.PendingIntent
-import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.ServiceConnection
-import android.media.AudioAttributes as PlatformAudioAttributes
-import android.media.AudioFocusRequest
-import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -17,7 +12,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
 import androidx.annotation.OptIn
-import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -60,30 +54,12 @@ class PlaybackService : MediaSessionService() {
     private lateinit var bridgePlayer: OmakoMedia3Player
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private lateinit var audioManager: AudioManager
-    private var focusRequest: AudioFocusRequest? = null
-    private var noisyReceiverRegistered = false
     private var isFloatingBound = false
 
     private val floatingConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) = Unit
         override fun onServiceDisconnected(name: ComponentName?) {
             isFloatingBound = false
-        }
-    }
-
-    private val becomingNoisyReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
-                playbackController.pause()
-            }
-        }
-    }
-
-    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-        when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> playbackController.pause()
         }
     }
 
@@ -94,7 +70,6 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
         bridgePlayer = OmakoMedia3Player(Looper.getMainLooper(), playbackController)
 
@@ -155,21 +130,10 @@ class PlaybackService : MediaSessionService() {
                 session.setCustomLayout(listOf(rewindBtn, forwardBtn))
             }
 
-        ContextCompat.registerReceiver(
-            this,
-            becomingNoisyReceiver,
-            IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
-            ContextCompat.RECEIVER_EXPORTED
-        )
-        noisyReceiverRegistered = true
-
         serviceScope.launch {
             var lastSyncKey = ""
             var lastSyncedPosMs = -1L
             playbackController.state.collectLatest { st ->
-                if (st.isPlaying) {
-                    requestAudioFocus()
-                }
                 val syncKey = buildString {
                     append(st.currentWork?.id).append('|')
                     append(st.currentIndex).append('|')
@@ -235,11 +199,6 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         unbindFloatingOverlay()
         playbackController.saveHistoryImmediate()
-        abandonAudioFocus()
-        if (noisyReceiverRegistered) {
-            runCatching { unregisterReceiver(becomingNoisyReceiver) }
-            noisyReceiverRegistered = false
-        }
         mediaSession?.run {
             player.release()
             release()
@@ -247,24 +206,6 @@ class PlaybackService : MediaSessionService() {
         }
         serviceScope.cancel()
         super.onDestroy()
-    }
-
-    private fun requestAudioFocus() {
-        if (focusRequest == null) {
-            val attrs = PlatformAudioAttributes.Builder()
-                .setUsage(PlatformAudioAttributes.USAGE_MEDIA)
-                .setContentType(PlatformAudioAttributes.CONTENT_TYPE_SPEECH)
-                .build()
-            focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(attrs)
-                .setOnAudioFocusChangeListener(audioFocusListener)
-                .build()
-        }
-        focusRequest?.let { audioManager.requestAudioFocus(it) }
-    }
-
-    private fun abandonAudioFocus() {
-        focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
     }
 }
 
