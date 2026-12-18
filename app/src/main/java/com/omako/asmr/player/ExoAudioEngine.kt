@@ -200,7 +200,7 @@ class ExoAudioEngine @Inject constructor(
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(false)
-                    .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+                    .setEnableAudioTrackPlaybackParams(enableAudioOutputPlaybackParams)
                     .setAudioProcessors(arrayOf<AudioProcessor>(pcmAudioProcessor))
                     .build()
             }
