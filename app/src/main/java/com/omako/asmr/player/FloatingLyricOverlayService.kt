@@ -148,7 +148,7 @@ class FloatingLyricOverlayService : Service() {
 
         val accentBarBg = GradientDrawable().apply {
             cornerRadius = dp(4f)
-            setColor(0xFF38BDF8.toInt())
+            setColor(0xFFFB7185.toInt())
         }
         val accentBar = View(this).apply {
             background = accentBarBg
@@ -163,8 +163,8 @@ class FloatingLyricOverlayService : Service() {
             maxLines = 4
             ellipsize = TextUtils.TruncateAt.END
             gravity = Gravity.CENTER
-            setLineSpacing(dp(3f), 1.06f)
-            setShadowLayer(dp(2f), 0f, dp(1f), 0x88000000.toInt())
+            setLineSpacing(dp(4f), 1.08f)
+            setShadowLayer(dp(2.5f), 0f, dp(1f), 0xBB000000.toInt())
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             text = "OMAKO ASMR"
         }
@@ -299,7 +299,7 @@ class FloatingLyricOverlayService : Service() {
 
                 val palette = OmakoPalettes.byKey(render.themeKey)
                 val accentInt = palette.accent.toArgb()
-                val primaryInt = palette.textPrimary.toArgb()
+                val subtitleInt = palette.subtitle.toArgb()
                 val mutedInt = palette.textSecondary.toArgb()
 
                 if (lastThemeKey != render.themeKey) {
@@ -309,12 +309,12 @@ class FloatingLyricOverlayService : Service() {
                     val softBorder = (accentInt and 0x00FFFFFF) or 0x66000000
                     bg.colors = intArrayOf(topBg, botBg)
                     bg.setStroke(dpInt(1.0f).coerceAtLeast(1), softBorder)
-                    accentBarBg.setColor(accentInt)
+                    accentBarBg.setColor(subtitleInt)
                     closeBtn.setTextColor(mutedInt)
                 }
 
                 tv.textSize = (render.lyricsFontSizeSp - 1).coerceIn(12, 20).toFloat()
-                val formatted = formatOverlayText(render, primaryInt, accentInt, mutedInt)
+                val formatted = formatOverlayText(render, accentInt, subtitleInt, mutedInt)
                 if (tv.text.toString() != formatted.toString()) {
                     tv.alpha = 0.72f
                     tv.text = formatted
@@ -337,8 +337,8 @@ class FloatingLyricOverlayService : Service() {
 
     private fun formatOverlayText(
         render: OverlayRenderState,
-        primaryColor: Int,
-        accentColor: Int,
+        origColor: Int,
+        transColor: Int,
         mutedColor: Int
     ): CharSequence {
         val activeText = render.activeText
@@ -367,18 +367,17 @@ class FloatingLyricOverlayService : Service() {
             val start = builder.length
             builder.append(activeText)
             builder.setSpan(StyleSpan(Typeface.BOLD), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            builder.setSpan(ForegroundColorSpan(primaryColor), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            builder.setSpan(ForegroundColorSpan(origColor), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         if (showTrans && trans != null) {
             if (builder.isNotEmpty()) builder.append("\n")
             val start = builder.length
             builder.append(trans)
-            if (render.lyricsMode == "translated") {
-                builder.setSpan(StyleSpan(Typeface.BOLD), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            } else {
-                builder.setSpan(RelativeSizeSpan(0.92f), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            builder.setSpan(StyleSpan(Typeface.BOLD), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (render.lyricsMode != "translated") {
+                builder.setSpan(RelativeSizeSpan(0.96f), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
-            builder.setSpan(ForegroundColorSpan(accentColor), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            builder.setSpan(ForegroundColorSpan(transColor), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         return if (builder.isNotEmpty()) builder else activeText
     }
