@@ -951,7 +951,6 @@ private fun CatalogPillButton(
         }
     }
 }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
