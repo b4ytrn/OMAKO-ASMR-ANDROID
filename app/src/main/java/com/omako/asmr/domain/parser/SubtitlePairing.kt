@@ -14,6 +14,13 @@ object SubtitlePairing {
         "_ja", "_jp", "_en", "_id", "_sub", "-sub", "(sub)", "[sub]"
     )
 
+    private val langSuffixMap = mapOf(
+        ".ja" to "ja", ".jp" to "ja", "_ja" to "ja", "_jp" to "ja",
+        ".en" to "en", "_en" to "en",
+        ".id" to "id", "_id" to "id",
+        ".zh" to "zh", ".cn" to "zh", ".zh-cn" to "zh", ".zh-tw" to "zh"
+    )
+
     fun isAudioFile(name: String): Boolean = name.substringAfterLast('.', "").lowercase() in audioExtensions
     fun isSubtitleFile(name: String): Boolean = name.substringAfterLast('.', "").lowercase() in subtitleExtensions
     fun isImageFile(name: String): Boolean = name.substringAfterLast('.', "").lowercase() in imageExtensions
@@ -65,24 +72,42 @@ object SubtitlePairing {
             .sortedBy { (sub, _, _) -> if (hasNoiseSuffix(sub.title)) 1 else 0 }
 
         val pairedByAudioId = mutableMapOf<String, WorkTrackNode>()
+        val langMapByAudioId = mutableMapOf<String, Map<String, String>>()
         for (audio in allAudios) {
             val audioDir = parentDir(audio.relPath)
             val audioStem = normalizeStem(audio.title)
             if (audioStem.isEmpty()) continue
 
-            // 1. Exact normalized stem match in same folder
-            val sameFolderExact = subMeta.firstOrNull { (_, dir, stem) ->
+            val sameFolderExacts = subMeta.filter { (_, dir, stem) ->
                 dir == audioDir && stem == audioStem
-            }?.first
+            }
+            val globalExacts = subMeta.filter { (_, _, stem) ->
+                stem == audioStem
+            }
+
+            // Collect language-specific local subtitle variants (preferring same folder)
+            val matchingForLang = sameFolderExacts.ifEmpty { globalExacts }
+            if (matchingForLang.isNotEmpty()) {
+                val langMap = linkedMapOf<String, String>()
+                for ((sub, _, _) in matchingForLang) {
+                    val uri = sub.localUri ?: continue
+                    val lang = extractLanguageSuffix(sub.title) ?: continue
+                    langMap.putIfAbsent(lang, uri)
+                }
+                if (langMap.isNotEmpty()) {
+                    langMapByAudioId[audio.id] = langMap
+                }
+            }
+
+            // 1. Exact normalized stem match in same folder
+            val sameFolderExact = sameFolderExacts.firstOrNull()?.first
             if (sameFolderExact != null) {
                 pairedByAudioId[audio.id] = sameFolderExact
                 continue
             }
 
             // 2. Exact normalized stem match anywhere in work
-            val globalExact = subMeta.firstOrNull { (_, _, stem) ->
-                stem == audioStem
-            }?.first
+            val globalExact = globalExacts.firstOrNull()?.first
             if (globalExact != null) {
                 pairedByAudioId[audio.id] = globalExact
                 continue
@@ -107,14 +132,34 @@ object SubtitlePairing {
         fun rewrite(nodes: List<WorkTrackNode>): List<WorkTrackNode> {
             return nodes.map { node ->
                 val paired = if (node.type == TrackNodeType.AUDIO) pairedByAudioId[node.id] else null
+                val langMap = if (node.type == TrackNodeType.AUDIO) langMapByAudioId[node.id] else null
                 node.copy(
                     pairedSubtitleNode = paired ?: node.pairedSubtitleNode,
+                    pairedLocalSubtitlesByLang = if (!langMap.isNullOrEmpty()) langMap else node.pairedLocalSubtitlesByLang,
                     children = if (node.children.isNotEmpty()) rewrite(node.children) else emptyList()
                 )
             }
         }
 
         return rewrite(rootNodes)
+    }
+
+    fun extractLanguageSuffix(fileName: String): String? {
+        var stem = fileName.substringAfterLast('/').substringAfterLast('\\')
+        val dotIdx = stem.lastIndexOf('.')
+        if (dotIdx > 0) {
+            val ext = stem.substring(dotIdx + 1).lowercase()
+            if (ext in audioExtensions || ext in subtitleExtensions) {
+                stem = stem.substring(0, dotIdx)
+            }
+        }
+        val lower = stem.lowercase().trim()
+        for ((suffix, lang) in langSuffixMap) {
+            if (lower.endsWith(suffix) && lower.length > suffix.length + 1) {
+                return lang
+            }
+        }
+        return null
     }
 
     private fun hasNoiseSuffix(fileName: String): Boolean {

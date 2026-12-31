@@ -2,6 +2,7 @@ package com.omako.asmr.ui.screens.settings
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -645,6 +646,13 @@ fun SettingsScreen(
                 color = palette.textSecondary,
                 fontSize = 12.sp
             )
+            if (config.downloadsTreeUri.isBlank() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Text(
+                    text = "Tip (Android 11+): Use 'Pick Folder (SAF)' so .lrc files edited or added by external apps remain visible and readable.",
+                    color = palette.warning,
+                    fontSize = 11.sp
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = { safLauncher.launch(null) },

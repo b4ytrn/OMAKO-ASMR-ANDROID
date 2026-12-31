@@ -555,7 +555,9 @@ fun FullPlayerScreen(
                                                 .clickable { playbackController.seekTo(line.timeMs) }
                                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                                         ) {
-                                            if (config.lyricsMode != "translated") {
+                                            val trans = line.translatedText
+                                            val hasTrans = !trans.isNullOrBlank()
+                                            if (config.lyricsMode != "translated" || !hasTrans) {
                                                 Text(
                                                     text = line.text,
                                                     color = if (isActive) palette.accent else palette.textPrimary,
@@ -564,10 +566,9 @@ fun FullPlayerScreen(
                                                     lineHeight = (config.lyricsFontSizeSp + 6).sp
                                                 )
                                             }
-                                            val trans = line.translatedText
-                                            if (config.lyricsMode != "original" && !trans.isNullOrBlank()) {
+                                            if (config.lyricsMode != "original" && hasTrans && trans != line.text) {
                                                 Text(
-                                                    text = trans,
+                                                    text = trans!!,
                                                     color = if (isActive) palette.subtitle else palette.textSecondary,
                                                     fontSize = (config.lyricsFontSizeSp - 1).coerceAtLeast(10).sp,
                                                     lineHeight = (config.lyricsFontSizeSp + 4).sp

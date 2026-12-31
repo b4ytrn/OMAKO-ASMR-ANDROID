@@ -1,6 +1,7 @@
 package com.omako.asmr
 
 import com.omako.asmr.domain.parser.LrcVttSrtParser
+import com.omako.asmr.player.mergeLocalTranslatedLyrics
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -73,5 +74,22 @@ class LrcVttSrtParserTest {
         val lrcOut = doc.toLrcString()
         assertTrue(lrcOut.contains("[00:03.20]Whispering"))
         assertTrue(lrcOut.contains("[00:07.00]Good night"))
+    }
+
+    @Test
+    fun mergeLocalTranslatedLyricsPrefersEditedTranslation() {
+        val orig = LrcVttSrtParser.parse("[00:01.00]おはよう\n[00:05.00]おやすみ", "lrc")
+        val editedId = LrcVttSrtParser.parse("[00:01.50]Selamat pagi (diedit)\n[00:05.50]Selamat malam", "lrc")
+
+        val merged = mergeLocalTranslatedLyrics(orig, editedId, preferTranslatedTiming = true)
+        assertEquals(2, merged.lines.size)
+        assertEquals(1500L, merged.lines[0].timeMs)
+        assertEquals("おはよう", merged.lines[0].text)
+        assertEquals("Selamat pagi (diedit)", merged.lines[0].translatedText)
+
+        val extraLineId = LrcVttSrtParser.parse("[00:01.00]Pagi\n[00:03.00]Baris baru\n[00:05.00]Malam", "lrc")
+        val mergedDiff = mergeLocalTranslatedLyrics(orig, extraLineId, preferTranslatedTiming = true)
+        assertEquals(3, mergedDiff.lines.size)
+        assertEquals("Baris baru", mergedDiff.lines[1].translatedText)
     }
 }

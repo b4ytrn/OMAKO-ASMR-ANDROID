@@ -15,6 +15,7 @@ import com.omako.asmr.core.security.AppLockManager
 import com.omako.asmr.data.remote.AuthAndHostInterceptor
 import com.omako.asmr.data.remote.GoogleTranslatorClient
 import com.omako.asmr.data.repository.HistoryRepository
+import com.omako.asmr.data.repository.LocalTrackResolution
 import com.omako.asmr.data.repository.OfflineScannerRepository
 import com.omako.asmr.data.repository.WorkDetailRepository
 import com.omako.asmr.domain.model.AudioFxPreset
@@ -25,7 +26,10 @@ import com.omako.asmr.domain.model.PlaybackHistoryItem
 import com.omako.asmr.domain.model.WorkItem
 import com.omako.asmr.domain.model.WorkTrackNode
 import com.omako.asmr.domain.parser.LrcDocument
+import com.omako.asmr.domain.parser.LrcLine
 import com.omako.asmr.domain.parser.LrcVttSrtParser
+import com.omako.asmr.domain.parser.SubtitlePairing
+import androidx.documentfile.provider.DocumentFile
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -97,6 +101,7 @@ class PlaybackController @Inject constructor(
 
     private var lastHistorySaveTimeMs = 0L
     private var sleepJob: Job? = null
+    private var trackLoadJob: Job? = null
     private var lyricLoadJob: Job? = null
     private var fxSaveJob: Job? = null
     private var hasLoadedInitialFx = false
@@ -415,41 +420,61 @@ class PlaybackController @Inject constructor(
         val work = _state.value.currentWork ?: return
         val track = _state.value.queue.getOrNull(index) ?: return
 
-        // Offline-first resolution
-        val offlineMatch = offlineScannerRepository.findLocalAudioUri(work.id, track.relPath)
-        val sourceUri = offlineMatch?.first?.toString()
-            ?: track.localUri
-            ?: track.streamUrl
-            ?: return
-
-        val headers = buildHeadersForSource(sourceUri)
+        trackLoadJob?.cancel()
+        lyricLoadJob?.cancel()
         _state.update { it.copy(isPlaying = true, isBuffering = true, errorMessage = null) }
-        engine.load(
-            uriOrUrl = sourceUri,
-            headers = headers,
-            startPositionMs = startPositionMs,
-            playWhenReady = true
-        )
-        engine.applyFx(_state.value.fxState)
-        loadLyricsForCurrentTrack(offlineMatch?.second)
-        saveHistoryImmediate()
+
+        trackLoadJob = scope.launch {
+            // Rescan this work's folder if present on disk so externally edited/added .lrc files apply immediately
+            offlineScannerRepository.rescanWork(work.id)
+
+            if (_state.value.currentWork?.id != work.id || _state.value.currentIndex != index) {
+                return@launch
+            }
+
+            // Offline-first resolution
+            val offlineMatch = offlineScannerRepository.findLocalAudioResolution(work.id, track.relPath)
+            val sourceUri = offlineMatch?.audioUri?.toString()
+                ?: track.localUri
+                ?: track.streamUrl
+                ?: return@launch
+
+            val headers = buildHeadersForSource(sourceUri)
+            engine.load(
+                uriOrUrl = sourceUri,
+                headers = headers,
+                startPositionMs = startPositionMs,
+                playWhenReady = true
+            )
+            engine.applyFx(_state.value.fxState)
+            loadLyricsForCurrentTrack(offlineMatch)
+            saveHistoryImmediate()
+        }
     }
 
-    private fun loadLyricsForCurrentTrack(offlineSubOverride: Uri? = null) {
+    private fun loadLyricsForCurrentTrack(offlineResolutionOverride: LocalTrackResolution? = null) {
         lyricLoadJob?.cancel()
         val work = _state.value.currentWork ?: return
         val track = _state.value.currentTrack ?: return
         val targetLang = lastConfig.subtitleTranslateTarget
 
         lyricLoadJob = scope.launch(Dispatchers.IO) {
-            val localSubUri = offlineSubOverride
+            if (offlineResolutionOverride == null) {
+                offlineScannerRepository.rescanWork(work.id)
+            }
+            val resolution = offlineResolutionOverride
+                ?: offlineScannerRepository.findLocalAudioResolution(work.id, track.relPath)
+
+            val localSubUri = resolution?.subtitleUri
                 ?: track.pairedLocalSubtitleUri?.let { Uri.parse(it) }
                 ?: track.pairedSubtitleNode?.localUri?.let { Uri.parse(it) }
+            val localTranslatedMap = resolution?.translatedSubtitlesByLang
+                ?: track.pairedLocalSubtitlesByLang.mapValues { Uri.parse(it.value) }
 
             val rawAndExt: Pair<String, String>? = when {
                 localSubUri != null -> {
                     val content = readUriText(localSubUri)
-                    val ext = localSubUri.toString().substringAfterLast('.', "lrc")
+                    val ext = resolveUriDisplayName(localSubUri).substringAfterLast('.', "lrc")
                     content?.let { it to ext }
                 }
                 track.pairedSubtitleNode?.streamUrl != null -> {
@@ -473,6 +498,40 @@ class PlaybackController @Inject constructor(
             refreshActiveLyricIndex(_state.value.positionMs)
 
             if (targetLang != "off" && parsed.lines.isNotEmpty()) {
+                val primaryLang = localSubUri?.let { SubtitlePairing.extractLanguageSuffix(resolveUriDisplayName(it)) }
+                if (primaryLang == targetLang) {
+                    // Paired file itself is already in the target language (e.g. only track.id.lrc exists)
+                    val alreadyTranslated = parsed.copy(
+                        lines = parsed.lines.map { it.copy(translatedText = it.text) }
+                    )
+                    if (_state.value.currentTrack?.id != track.id) return@launch
+                    _state.update { it.copy(lrcDocument = alreadyTranslated, isTranslatingLyrics = false) }
+                    refreshActiveLyricIndex(_state.value.positionMs)
+                    return@launch
+                }
+
+                val localTargetUri = localTranslatedMap[targetLang]
+                if (localTargetUri != null && localTargetUri != localSubUri) {
+                    val origMod = localSubUri?.let { getUriLastModified(it) } ?: 0L
+                    val transMod = getUriLastModified(localTargetUri)
+                    val origIsNewer = origMod > 0L && transMod > 0L && origMod > transMod + 2000L
+                    if (!origIsNewer) {
+                        val transText = readUriText(localTargetUri)
+                        if (!transText.isNullOrBlank()) {
+                            val transExt = resolveUriDisplayName(localTargetUri).substringAfterLast('.', "lrc")
+                            val parsedTrans = LrcVttSrtParser.parse(transText, transExt)
+                            if (parsedTrans.lines.isNotEmpty()) {
+                                val preferTransTiming = transMod > 0L && origMod > 0L && transMod > origMod + 2000L
+                                val merged = mergeLocalTranslatedLyrics(parsed, parsedTrans, preferTransTiming)
+                                if (_state.value.currentTrack?.id != track.id) return@launch
+                                _state.update { it.copy(lrcDocument = merged, isTranslatingLyrics = false) }
+                                refreshActiveLyricIndex(_state.value.positionMs)
+                                return@launch
+                            }
+                        }
+                    }
+                }
+
                 _state.update { it.copy(isTranslatingLyrics = true) }
                 val translatedDoc = runCatching {
                     translatorClient.translateDocument(
@@ -487,6 +546,25 @@ class PlaybackController @Inject constructor(
                 refreshActiveLyricIndex(_state.value.positionMs)
             }
         }
+    }
+
+    private fun resolveUriDisplayName(uri: Uri): String {
+        if (uri.scheme == "file" && uri.path != null) {
+            return java.io.File(uri.path!!).name
+        }
+        return runCatching {
+            DocumentFile.fromSingleUri(context, uri)?.name
+        }.getOrNull() ?: uri.lastPathSegment ?: uri.toString()
+    }
+
+    private fun getUriLastModified(uri: Uri): Long {
+        return runCatching {
+            if (uri.scheme == "file" && uri.path != null) {
+                java.io.File(uri.path!!).lastModified()
+            } else {
+                DocumentFile.fromSingleUri(context, uri)?.lastModified() ?: 0L
+            }
+        }.getOrDefault(0L)
     }
 
     private fun readUriText(uri: Uri): String? {
@@ -629,3 +707,49 @@ fun AppConfig.withAudioFxState(fx: AudioFxState): AppConfig = copy(
 )
 
 private fun AudioFxState.fxBoostDbSafe(): Float = boostDb.coerceIn(0f, 25f)
+
+internal fun mergeLocalTranslatedLyrics(
+    original: LrcDocument,
+    translated: LrcDocument,
+    preferTranslatedTiming: Boolean
+): LrcDocument {
+    if (original.lines.isEmpty()) return translated
+    if (translated.lines.isEmpty()) return original
+
+    if (original.lines.size == translated.lines.size) {
+        val merged = original.lines.mapIndexed { idx, orig ->
+            val trans = translated.lines[idx]
+            LrcLine(
+                timeMs = if (preferTranslatedTiming) trans.timeMs else orig.timeMs,
+                text = orig.text,
+                translatedText = trans.text
+            )
+        }
+        return LrcDocument(
+            lines = merged,
+            offsetMs = if (preferTranslatedTiming) translated.offsetMs else original.offsetMs
+        )
+    }
+
+    if (preferTranslatedTiming) {
+        val merged = translated.lines.map { trans ->
+            val matchedOrig = original.lines.firstOrNull { it.timeMs == trans.timeMs }
+                ?: original.lines.minByOrNull { kotlin.math.abs(it.timeMs - trans.timeMs) }
+                    ?.takeIf { kotlin.math.abs(it.timeMs - trans.timeMs) <= 350L }
+            LrcLine(
+                timeMs = trans.timeMs,
+                text = matchedOrig?.text ?: trans.text,
+                translatedText = trans.text
+            )
+        }
+        return LrcDocument(lines = merged, offsetMs = translated.offsetMs)
+    }
+
+    val merged = original.lines.map { orig ->
+        val matchedTrans = translated.lines.firstOrNull { it.timeMs == orig.timeMs }
+            ?: translated.lines.minByOrNull { kotlin.math.abs(it.timeMs - orig.timeMs) }
+                ?.takeIf { kotlin.math.abs(it.timeMs - orig.timeMs) <= 350L }
+        orig.copy(translatedText = matchedTrans?.text)
+    }
+    return original.copy(lines = merged)
+}

@@ -63,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -85,21 +86,28 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewModelScope
 import coil3.compose.AsyncImage
 import com.omako.asmr.core.config.ConfigRepository
+import com.omako.asmr.core.storage.FilenameSanitizer
 import com.omako.asmr.core.storage.StoragePathResolver
 import com.omako.asmr.core.theme.LocalOmakoPalette
 import com.omako.asmr.data.remote.GoogleTranslatorClient
 import com.omako.asmr.data.repository.OfflineScannerRepository
+import com.omako.asmr.data.repository.OfflineWorkBundle
 import com.omako.asmr.data.repository.PlaylistRepository
+import com.omako.asmr.data.repository.WorkDetailBundle
 import com.omako.asmr.data.repository.WorkDetailRepository
 import com.omako.asmr.domain.model.PlaylistItem
 import com.omako.asmr.domain.model.TrackNodeType
 import com.omako.asmr.domain.model.WorkItem
 import com.omako.asmr.domain.model.WorkTrackNode
 import com.omako.asmr.domain.parser.LocalAudioDurationReader
+import com.omako.asmr.domain.parser.SubtitlePairing
 import com.omako.asmr.domain.parser.TagLocalizer
 import com.omako.asmr.download.DownloadQueueCoordinator
 import com.omako.asmr.player.PlaybackController
@@ -152,6 +160,7 @@ class WorkDetailViewModel @Inject constructor(
 
     val configFlow = configRepository.configFlow
     val bundlesByIdFlow = offlineScannerRepository.bundlesById
+    private var lastOnlineBundle: WorkDetailBundle? = null
 
     fun load(workId: Long, preferOffline: Boolean) {
         viewModelScope.launch {
@@ -165,8 +174,14 @@ class WorkDetailViewModel @Inject constructor(
                 )
             }
 
-            val offlineBundle = offlineScannerRepository.getBundle(workId)
+            val offlineBundle = offlineScannerRepository.rescanWork(workId)
+                ?: if (preferOffline) {
+                    offlineScannerRepository.rescan()
+                    offlineScannerRepository.getBundle(workId)
+                } else null
+
             if (preferOffline && offlineBundle != null) {
+                lastOnlineBundle = null
                 _uiState.update {
                     it.copy(
                         work = offlineBundle.work,
@@ -182,11 +197,18 @@ class WorkDetailViewModel @Inject constructor(
 
             runCatching { workDetailRepository.getWorkDetail(workId) }
                 .onSuccess { bundle ->
+                    lastOnlineBundle = bundle
+                    val latestOffline = offlineScannerRepository.rescanWork(workId) ?: offlineBundle
+                    val (mergedTree, mergedAudios) = if (latestOffline != null) {
+                        mergeLocalFilesIntoOnlineTree(bundle.tree, latestOffline)
+                    } else {
+                        bundle.tree to bundle.audioTracks
+                    }
                     _uiState.update {
                         it.copy(
                             work = bundle.work,
-                            tree = bundle.tree,
-                            audioTracks = bundle.audioTracks,
+                            tree = mergedTree,
+                            audioTracks = mergedAudios,
                             isOfflineView = false,
                             isLoading = false
                         )
@@ -212,6 +234,127 @@ class WorkDetailViewModel @Inject constructor(
                     }
                 }
         }
+    }
+
+    fun refreshLocalChanges(workId: Long) {
+        if (_uiState.value.work == null) return
+        viewModelScope.launch {
+            val refreshed = offlineScannerRepository.rescanWork(workId) ?: return@launch
+            val online = lastOnlineBundle
+            if (_uiState.value.isOfflineView || online == null) {
+                _uiState.update {
+                    it.copy(
+                        work = refreshed.work,
+                        tree = refreshed.tree,
+                        audioTracks = refreshed.audioTracks
+                    )
+                }
+            } else {
+                val (mergedTree, mergedAudios) = mergeLocalFilesIntoOnlineTree(online.tree, refreshed)
+                _uiState.update {
+                    it.copy(
+                        tree = mergedTree,
+                        audioTracks = mergedAudios
+                    )
+                }
+            }
+        }
+    }
+
+    private fun mergeLocalFilesIntoOnlineTree(
+        onlineTree: List<WorkTrackNode>,
+        offlineBundle: OfflineWorkBundle
+    ): Pair<List<WorkTrackNode>, List<WorkTrackNode>> {
+        fun normSanitized(relPath: String): String =
+            FilenameSanitizer.sanitizeRelPathSegments(relPath).joinToString("/").lowercase()
+
+        val localLeaves = mutableListOf<WorkTrackNode>()
+        fun collectLeaves(nodes: List<WorkTrackNode>) {
+            for (n in nodes) {
+                if (n.type == TrackNodeType.FOLDER) {
+                    collectLeaves(n.children)
+                } else {
+                    localLeaves.add(n)
+                }
+            }
+        }
+        collectLeaves(offlineBundle.tree)
+
+        val localByKey = localLeaves.associateBy { normSanitized(it.relPath) }
+        val matchedKeys = mutableSetOf<String>()
+
+        fun attachLocal(nodes: List<WorkTrackNode>): List<WorkTrackNode> {
+            return nodes.map { node ->
+                if (node.type == TrackNodeType.FOLDER) {
+                    node.copy(children = attachLocal(node.children))
+                } else {
+                    val key = normSanitized(node.relPath)
+                    val local = localByKey[key]
+                    if (local != null) {
+                        matchedKeys.add(key)
+                        node.copy(
+                            localUri = local.localUri,
+                            durationSec = if (node.durationSec > 0.0) node.durationSec else local.durationSec,
+                            pairedLocalSubtitleUri = local.pairedLocalSubtitleUri ?: local.pairedSubtitleNode?.localUri,
+                            pairedLocalSubtitlesByLang = local.pairedLocalSubtitlesByLang
+                        )
+                    } else {
+                        node
+                    }
+                }
+            }
+        }
+
+        var mergedTree = attachLocal(onlineTree)
+        val extraLocals = localLeaves.filter { normSanitized(it.relPath) !in matchedKeys }
+        if (extraLocals.isNotEmpty()) {
+            fun insertExtra(
+                nodes: List<WorkTrackNode>,
+                dirSegments: List<String>,
+                depth: Int,
+                extra: WorkTrackNode
+            ): List<WorkTrackNode> {
+                if (depth >= dirSegments.size) {
+                    return nodes + extra
+                }
+                val seg = dirSegments[depth]
+                val segSanitized = FilenameSanitizer.sanitizeName(seg, 120)
+                val existingIdx = nodes.indexOfFirst {
+                    it.type == TrackNodeType.FOLDER &&
+                        (it.title.equals(seg, ignoreCase = true) ||
+                            FilenameSanitizer.sanitizeName(it.title, 120).equals(segSanitized, ignoreCase = true))
+                }
+                return if (existingIdx >= 0) {
+                    val existing = nodes[existingIdx]
+                    val updated = existing.copy(children = insertExtra(existing.children, dirSegments, depth + 1, extra))
+                    nodes.toMutableList().apply { set(existingIdx, updated) }
+                } else {
+                    val folderRel = dirSegments.take(depth + 1).joinToString("/")
+                    val newFolder = WorkTrackNode(
+                        id = "dir:local:$folderRel",
+                        title = seg,
+                        type = TrackNodeType.FOLDER,
+                        relPath = folderRel,
+                        children = insertExtra(emptyList(), dirSegments, depth + 1, extra)
+                    )
+                    listOf(newFolder) + nodes
+                }
+            }
+
+            for (extra in extraLocals) {
+                val segs = extra.relPath.replace('\\', '/').split('/').filter { it.isNotEmpty() }
+                val dirSegs = if (segs.size > 1) segs.dropLast(1) else emptyList()
+                mergedTree = insertExtra(mergedTree, dirSegs, 0, extra)
+            }
+        }
+
+        val pairedTree = SubtitlePairing.pairSubtitles(mergedTree)
+        val audios = WorkDetailRepository.flattenAudios(pairedTree).map { audio ->
+            audio.copy(
+                pairedLocalSubtitleUri = audio.pairedLocalSubtitleUri ?: audio.pairedSubtitleNode?.localUri
+            )
+        }
+        return pairedTree to audios
     }
 
     fun toggleFlatMode() {
@@ -429,6 +572,7 @@ fun WorkDetailScreen(
     val bundlesById by viewModel.bundlesByIdFlow.collectAsState()
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     var descExpanded by remember { mutableStateOf(false) }
     var showDownloadSelect by remember { mutableStateOf(false) }
@@ -437,6 +581,21 @@ fun WorkDetailScreen(
 
     LaunchedEffect(workId, preferOffline) {
         viewModel.load(workId, preferOffline)
+    }
+
+    DisposableEffect(lifecycleOwner, workId) {
+        var skipFirstResume = true
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (skipFirstResume) {
+                    skipFirstResume = false
+                } else {
+                    viewModel.refreshLocalChanges(workId)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     state.previewImage?.let { (title, model) ->
@@ -846,7 +1005,7 @@ fun WorkDetailScreen(
                                     ) {
                                         items(treeRows, key = { it.first.id }) { (node, depth) ->
                                             val isExpanded = expandedFolders[node.id] ?: true
-                                            val isSaved = savedPaths.contains(node.relPath)
+                                            val isSaved = savedPaths.contains(node.relPath) || node.localUri != null
                                             val nodeDisplayName = if (state.translateTree) {
                                                 state.translatedMap[node.title] ?: node.title
                                             } else node.title

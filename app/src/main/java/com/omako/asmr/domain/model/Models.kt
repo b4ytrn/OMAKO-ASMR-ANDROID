@@ -57,6 +57,7 @@ data class WorkTrackNode(
     val localUri: String? = null,
     val pairedSubtitleNode: WorkTrackNode? = null,
     val pairedLocalSubtitleUri: String? = null,
+    val pairedLocalSubtitlesByLang: Map<String, String> = emptyMap(),
     val children: List<WorkTrackNode> = emptyList()
 ) {
     val extension: String

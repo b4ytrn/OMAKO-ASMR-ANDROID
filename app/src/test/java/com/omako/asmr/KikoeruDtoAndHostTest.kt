@@ -122,6 +122,38 @@ class KikoeruDtoAndHostTest {
     }
 
     @Test
+    fun subtitlePairingCollectsLocalTranslatedVariantsByLang() {
+        val audio = WorkTrackNode(
+            id = "a1",
+            title = "01_Whisper.mp3",
+            type = TrackNodeType.AUDIO,
+            relPath = "MP3/01_Whisper.mp3",
+            localUri = "file:///MP3/01_Whisper.mp3"
+        )
+        val origSub = WorkTrackNode(
+            id = "s_orig",
+            title = "01_Whisper.lrc",
+            type = TrackNodeType.TEXT,
+            relPath = "MP3/01_Whisper.lrc",
+            localUri = "file:///MP3/01_Whisper.lrc"
+        )
+        val idSub = WorkTrackNode(
+            id = "s_id",
+            title = "01_Whisper.id.lrc",
+            type = TrackNodeType.TEXT,
+            relPath = "MP3/01_Whisper.id.lrc",
+            localUri = "file:///MP3/01_Whisper.id.lrc"
+        )
+
+        val paired = SubtitlePairing.pairSubtitles(listOf(audio, idSub, origSub))
+        val pairedAudio = paired.first()
+        assertEquals("s_orig", pairedAudio.pairedSubtitleNode?.id)
+        assertEquals("file:///MP3/01_Whisper.id.lrc", pairedAudio.pairedLocalSubtitlesByLang["id"])
+        assertEquals("id", SubtitlePairing.extractLanguageSuffix("01_Whisper.id.lrc"))
+        assertEquals(null, SubtitlePairing.extractLanguageSuffix("01_Whisper.lrc"))
+    }
+
+    @Test
     fun tagLocalizerMapsIdsAndNames() {
         assertEquals("Ear Cleaning", TagLocalizer.localize(442, ""))
         assertEquals("Ear Licking", TagLocalizer.localize(0, "耳舐め"))
