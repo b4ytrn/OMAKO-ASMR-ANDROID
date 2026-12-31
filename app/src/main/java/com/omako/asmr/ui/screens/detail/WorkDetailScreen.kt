@@ -70,7 +70,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -805,31 +804,21 @@ fun WorkDetailScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    // Full-bleed Gradient Hero Header
+                    // Full-bleed 340dp Immersive Hero Header
                     item {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(276.dp)
+                                .height(340.dp)
                                 .clickable { viewModel.openCoverLightbox() }
                         ) {
                             AsyncImage(
                                 model = work.mainCoverUrl.ifBlank { work.samCoverUrl },
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .blur(26.dp)
-                                    .alpha(0.42f)
-                            )
-                            AsyncImage(
-                                model = work.mainCoverUrl.ifBlank { work.samCoverUrl },
                                 contentDescription = displayTitle,
-                                contentScale = ContentScale.Fit,
+                                contentScale = ContentScale.Crop,
+                                alignment = Alignment.TopCenter,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(top = 12.dp, bottom = 52.dp, start = 20.dp, end = 20.dp)
-                                    .clip(RoundedCornerShape(12.dp))
                                     .then(if (config.blurCovers) Modifier.blur(22.dp) else Modifier)
                             )
                             Box(
@@ -837,25 +826,27 @@ fun WorkDetailScreen(
                                     .fillMaxSize()
                                     .background(
                                         Brush.verticalGradient(
-                                            0.0f to palette.bgMain.copy(alpha = 0.40f),
-                                            0.45f to palette.bgMain.copy(alpha = 0.15f),
-                                            0.78f to palette.bgMain.copy(alpha = 0.82f),
+                                            0.0f to palette.bgMain.copy(alpha = 0.52f),
+                                            0.22f to Color.Transparent,
+                                            0.38f to Color.Transparent,
+                                            0.62f to palette.bgMain.copy(alpha = 0.58f),
+                                            0.84f to palette.bgMain.copy(alpha = 0.94f),
                                             1.0f to palette.bgMain
                                         )
                                     )
                             )
 
-                            // Floating Back + Status Pills
+                            // Floating Back + Status Pills with generous top space
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    .padding(start = 14.dp, end = 14.dp, top = 18.dp, bottom = 8.dp)
                                     .align(Alignment.TopCenter),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Surface(
-                                    color = palette.bgMain.copy(alpha = 0.58f),
+                                    color = palette.bgMain.copy(alpha = 0.62f),
                                     shape = CircleShape,
                                     modifier = Modifier
                                         .size(38.dp)
@@ -868,7 +859,7 @@ fun WorkDetailScreen(
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     if (work.hasSubtitle) PillBadge("SUB", palette.bgMain.copy(alpha = 0.78f), palette.subtitle)
-                                    if (offlineBundle != null) PillBadge("SAVED", palette.success, palette.bgMain)
+                                    if (offlineBundle != null) PillBadge("✓ Saved", palette.bgMain.copy(alpha = 0.78f), palette.success)
                                 }
                             }
 
