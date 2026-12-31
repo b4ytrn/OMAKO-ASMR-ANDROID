@@ -48,14 +48,52 @@ data class LrcDocument(
         }
         for (line in lines) {
             val content = if (useTranslated) line.translatedText ?: line.text else line.text
-            val totalMs = line.timeMs.coerceAtLeast(0L)
-            val minutes = (totalMs / 60000L)
-            val seconds = (totalMs % 60000L) / 1000L
-            val centis = (totalMs % 1000L) / 10L
-            sb.append("[%02d:%02d.%02d]%s\n".format(minutes, seconds, centis, content))
+            sb.append("[%s]%s\n".format(LrcVttSrtParser.formatLrcTimestamp(line.timeMs), content))
         }
         return sb.toString()
     }
+
+    fun toVttString(useTranslated: Boolean = false): String {
+        val sb = StringBuilder("WEBVTT\n\n")
+        lines.forEachIndexed { idx, line ->
+            val startMs = (line.timeMs + offsetMs).coerceAtLeast(0L)
+            val nextStart = lines.getOrNull(idx + 1)?.let { (it.timeMs + offsetMs).coerceAtLeast(0L) }
+            val endMs = if (nextStart != null && nextStart > startMs) nextStart else startMs + 4000L
+            val content = if (useTranslated) line.translatedText ?: line.text else line.text
+            sb.append(LrcVttSrtParser.formatVttTimestamp(startMs))
+                .append(" --> ")
+                .append(LrcVttSrtParser.formatVttTimestamp(endMs))
+                .append('\n')
+                .append(content)
+                .append("\n\n")
+        }
+        return sb.toString()
+    }
+
+    fun toSrtString(useTranslated: Boolean = false): String {
+        val sb = StringBuilder()
+        lines.forEachIndexed { idx, line ->
+            val startMs = (line.timeMs + offsetMs).coerceAtLeast(0L)
+            val nextStart = lines.getOrNull(idx + 1)?.let { (it.timeMs + offsetMs).coerceAtLeast(0L) }
+            val endMs = if (nextStart != null && nextStart > startMs) nextStart else startMs + 4000L
+            val content = if (useTranslated) line.translatedText ?: line.text else line.text
+            sb.append(idx + 1).append('\n')
+                .append(LrcVttSrtParser.formatSrtTimestamp(startMs))
+                .append(" --> ")
+                .append(LrcVttSrtParser.formatSrtTimestamp(endMs))
+                .append('\n')
+                .append(content)
+                .append("\n\n")
+        }
+        return sb.toString()
+    }
+
+    fun toFormattedString(extension: String, useTranslated: Boolean = false): String =
+        when (extension.lowercase().trimStart('.')) {
+            "vtt" -> toVttString(useTranslated)
+            "srt" -> toSrtString(useTranslated)
+            else -> toLrcString(useTranslated)
+        }
 }
 
 object LrcVttSrtParser {
@@ -147,6 +185,64 @@ object LrcVttSrtParser {
 
         val merged = mergeSameTimestampLines(entries)
         return LrcDocument(lines = merged, offsetMs = 0)
+    }
+
+    /** Formats milliseconds as LRC timestamp `mm:ss.xx` (centiseconds). */
+    fun formatLrcTimestamp(timeMs: Long): String {
+        val totalMs = timeMs.coerceAtLeast(0L)
+        val minutes = totalMs / 60_000L
+        val seconds = (totalMs % 60_000L) / 1000L
+        val centis = (totalMs % 1000L) / 10L
+        return String.format(java.util.Locale.US, "%02d:%02d.%02d", minutes, seconds, centis)
+    }
+
+    /** Formats milliseconds as WebVTT timestamp `hh:mm:ss.mmm`. */
+    fun formatVttTimestamp(timeMs: Long): String {
+        val totalMs = timeMs.coerceAtLeast(0L)
+        val hours = totalMs / 3_600_000L
+        val mins = (totalMs % 3_600_000L) / 60_000L
+        val secs = (totalMs % 60_000L) / 1000L
+        val ms = totalMs % 1000L
+        return String.format(java.util.Locale.US, "%02d:%02d:%02d.%03d", hours, mins, secs, ms)
+    }
+
+    /** Formats milliseconds as SRT timestamp `hh:mm:ss,mmm`. */
+    fun formatSrtTimestamp(timeMs: Long): String {
+        val totalMs = timeMs.coerceAtLeast(0L)
+        val hours = totalMs / 3_600_000L
+        val mins = (totalMs % 3_600_000L) / 60_000L
+        val secs = (totalMs % 60_000L) / 1000L
+        val ms = totalMs % 1000L
+        return String.format(java.util.Locale.US, "%02d:%02d:%02d,%03d", hours, mins, secs, ms)
+    }
+
+    /**
+     * Parses user-edited timestamps in formats like `mm:ss.xx`, `mm:ss.xxx`, `mm:ss`,
+     * or `hh:mm:ss.xxx` / `hh:mm:ss,xxx`. Returns null if invalid.
+     */
+    fun parseFlexibleTimestampMs(raw: String): Long? {
+        val cleaned = raw.trim().trimStart('[').trimEnd(']')
+        if (cleaned.isEmpty()) return null
+        val match = Regex("^(\\d{1,3}):(\\d{1,2})(?::(\\d{1,2}))?(?:[.,:](\\d{1,3}))?$").find(cleaned)
+            ?: return null
+        val g1 = match.groupValues[1].toLongOrNull() ?: return null
+        val g2 = match.groupValues[2].toLongOrNull() ?: return null
+        val g3 = match.groupValues[3]
+        val fracRaw = match.groupValues[4]
+        val ms = when (fracRaw.length) {
+            0 -> 0L
+            1 -> fracRaw.toLong() * 100L
+            2 -> fracRaw.toLong() * 10L
+            else -> fracRaw.take(3).toLong()
+        }
+        return if (g3.isNotEmpty()) {
+            val sec = g3.toLongOrNull() ?: return null
+            if (g2 >= 60L || sec >= 60L) return null
+            (g1 * 3_600_000L) + (g2 * 60_000L) + (sec * 1000L) + ms
+        } else {
+            if (g2 >= 60L) return null
+            (g1 * 60_000L) + (g2 * 1000L) + ms
+        }
     }
 
     private fun mergeSameTimestampLines(entries: List<LrcLine>): List<LrcLine> {

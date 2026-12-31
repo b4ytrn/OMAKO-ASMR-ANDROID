@@ -30,15 +30,21 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GraphicEq
@@ -47,7 +53,9 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.UnfoldLess
 import androidx.compose.material.icons.filled.UnfoldMore
@@ -92,12 +100,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -116,6 +126,9 @@ import com.omako.asmr.domain.model.PlaylistItem
 import com.omako.asmr.domain.model.TrackNodeType
 import com.omako.asmr.domain.model.WorkItem
 import com.omako.asmr.domain.model.WorkTrackNode
+import com.omako.asmr.domain.parser.LrcDocument
+import com.omako.asmr.domain.parser.LrcLine
+import com.omako.asmr.domain.parser.LrcVttSrtParser
 import com.omako.asmr.player.PlayerUiState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -1337,6 +1350,608 @@ fun EmptyStateView(
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Text(actionLabel, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+private enum class SubtitleEditorMode {
+    TIMELINE,
+    RAW_TEXT
+}
+
+private data class EditableSubtitleCue(
+    val uid: Long,
+    val timeMs: Long,
+    val timeText: String,
+    val text: String,
+    val hasTimestampError: Boolean = false
+)
+
+/**
+ * Full-height in-app subtitle & local text editor supporting both Per-Timeline cue editing
+ * (timestamps, +/- nudge, add/delete/sort lines) and Raw Text editing for `.lrc`, `.vtt`, and `.srt`.
+ */
+@Composable
+fun SubtitleEditorDialog(
+    title: String,
+    initialContent: String,
+    extension: String,
+    isSubtitle: Boolean,
+    isSaving: Boolean,
+    onPreviewTimeMs: ((Long) -> Unit)? = null,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    val palette = LocalOmakoPalette.current
+    val normalizedExt = remember(extension) { extension.lowercase().trimStart('.').ifBlank { "lrc" } }
+    val initialDoc = remember(initialContent, normalizedExt, isSubtitle) {
+        if (isSubtitle) LrcVttSrtParser.parse(initialContent, normalizedExt) else LrcDocument(emptyList())
+    }
+
+    var nextUid by remember(initialContent) { mutableIntStateOf(1) }
+    fun buildCuesFromDoc(doc: LrcDocument): List<EditableSubtitleCue> {
+        var counter = nextUid
+        val mapped = doc.lines.map { line ->
+            val id = counter++.toLong()
+            EditableSubtitleCue(
+                uid = id,
+                timeMs = line.timeMs,
+                timeText = LrcVttSrtParser.formatLrcTimestamp(line.timeMs),
+                text = line.text
+            )
+        }
+        nextUid = counter
+        return mapped
+    }
+
+    var mode by remember(title, isSubtitle, initialContent) {
+        mutableStateOf(
+            if (isSubtitle && initialDoc.lines.isNotEmpty()) SubtitleEditorMode.TIMELINE
+            else SubtitleEditorMode.RAW_TEXT
+        )
+    }
+    var rawText by remember(initialContent) { mutableStateOf(initialContent) }
+    var cues by remember(initialDoc) { mutableStateOf(buildCuesFromDoc(initialDoc)) }
+    var offsetMs by remember(initialDoc) { mutableIntStateOf(initialDoc.offsetMs) }
+    var showTimingTools by remember(title) { mutableStateOf(false) }
+    var hasUnsavedChanges by remember(initialContent) { mutableStateOf(false) }
+    var showDiscardPrompt by remember { mutableStateOf(false) }
+
+    fun serializeCues(targetCues: List<EditableSubtitleCue> = cues): String {
+        val sorted = targetCues.sortedBy { it.timeMs }.map { LrcLine(it.timeMs, it.text) }
+        return LrcDocument(lines = sorted, offsetMs = offsetMs).toFormattedString(normalizedExt)
+    }
+
+    fun switchMode(targetMode: SubtitleEditorMode) {
+        if (targetMode == mode) return
+        if (targetMode == SubtitleEditorMode.RAW_TEXT) {
+            rawText = serializeCues()
+        } else {
+            val parsed = LrcVttSrtParser.parse(rawText, normalizedExt)
+            offsetMs = parsed.offsetMs
+            cues = buildCuesFromDoc(parsed)
+        }
+        mode = targetMode
+    }
+
+    fun shiftAllCues(deltaMs: Long) {
+        cues = cues.map { cue ->
+            val shifted = (cue.timeMs + deltaMs).coerceAtLeast(0L)
+            cue.copy(
+                timeMs = shifted,
+                timeText = LrcVttSrtParser.formatLrcTimestamp(shifted),
+                hasTimestampError = false
+            )
+        }
+        hasUnsavedChanges = true
+    }
+
+    fun insertCueAfter(index: Int?) {
+        val baseTime = when {
+            index != null && index in cues.indices -> (cues[index].timeMs + 2000L)
+            cues.isNotEmpty() -> (cues.last().timeMs + 2000L)
+            else -> 0L
+        }
+        val uid = nextUid++.toLong()
+        val inserted = EditableSubtitleCue(
+            uid = uid,
+            timeMs = baseTime,
+            timeText = LrcVttSrtParser.formatLrcTimestamp(baseTime),
+            text = ""
+        )
+        val mutable = cues.toMutableList()
+        val insertPos = if (index != null && index in cues.indices) index + 1 else mutable.size
+        mutable.add(insertPos, inserted)
+        cues = mutable
+        hasUnsavedChanges = true
+    }
+
+    fun requestClose() {
+        if (hasUnsavedChanges && !isSaving) {
+            showDiscardPrompt = true
+        } else {
+            onDismiss()
+        }
+    }
+
+    if (showDiscardPrompt) {
+        AlertDialog(
+            onDismissRequest = { showDiscardPrompt = false },
+            containerColor = palette.bgElevated,
+            title = { Text("Buang perubahan?", color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) },
+            text = { Text("Perubahan pada \"$title\" belum disimpan.", color = palette.textSecondary, fontSize = 13.sp) },
+            confirmButton = {
+                TextButton(onClick = { showDiscardPrompt = false; onDismiss() }) {
+                    Text("Buang", color = palette.danger, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardPrompt = false }) {
+                    Text("Lanjut Edit", color = palette.accent)
+                }
+            }
+        )
+    }
+
+    Dialog(
+        onDismissRequest = { requestClose() },
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
+    ) {
+        Surface(
+            color = palette.bgMain,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier
+                .fillMaxWidth(0.95f)
+                .fillMaxSize(0.88f)
+                .border(0.5.dp, palette.border.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Header
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(palette.bgSurface)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { requestClose() }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textSecondary)
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = title,
+                                color = palette.textPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (hasUnsavedChanges) {
+                                Spacer(Modifier.width(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(palette.warning)
+                                )
+                            }
+                        }
+                        Text(
+                            text = if (isSubtitle) "${normalizedExt.uppercase()} • ${cues.size} cues" else "${normalizedExt.uppercase()} • Local text",
+                            color = palette.textSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    val hasInvalidTimestamp = mode == SubtitleEditorMode.TIMELINE && cues.any { it.hasTimestampError }
+                    Button(
+                        onClick = {
+                            val finalOutput = if (mode == SubtitleEditorMode.TIMELINE) {
+                                serializeCues()
+                            } else {
+                                rawText
+                            }
+                            onSave(finalOutput)
+                        },
+                        enabled = !isSaving && !hasInvalidTimestamp,
+                        shape = RoundedCornerShape(18.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.accent,
+                            contentColor = palette.bgMain
+                        )
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (isSaving) "Menyimpan..." else "Simpan", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                // Mode switcher (Per Baris vs Teks) for subtitle files
+                if (isSubtitle) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(palette.bgSurface)
+                            .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        EditorModePill(
+                            label = "Per Baris",
+                            icon = Icons.Default.Schedule,
+                            selected = mode == SubtitleEditorMode.TIMELINE,
+                            onClick = { switchMode(SubtitleEditorMode.TIMELINE) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        EditorModePill(
+                            label = "Teks",
+                            icon = Icons.Default.Code,
+                            selected = mode == SubtitleEditorMode.RAW_TEXT,
+                            onClick = { switchMode(SubtitleEditorMode.RAW_TEXT) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = palette.border.copy(alpha = 0.45f), thickness = 0.5.dp)
+
+                if (mode == SubtitleEditorMode.TIMELINE && isSubtitle) {
+                    // Minimal default toolbar; timing shift tools expand only when toggled
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(palette.bgMain)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            EditorSmallActionChip(
+                                label = "Atur Timing",
+                                icon = Icons.Default.Schedule,
+                                accent = showTimingTools
+                            ) {
+                                showTimingTools = !showTimingTools
+                            }
+                            Spacer(Modifier.weight(1f))
+                            EditorSmallActionChip("Tambah Baris", icon = Icons.Default.Add, accent = true) {
+                                insertCueAfter(null)
+                            }
+                        }
+                        if (showTimingTools) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                EditorSmallActionChip("-0.5s") { shiftAllCues(-500L) }
+                                EditorSmallActionChip("-0.1s") { shiftAllCues(-100L) }
+                                EditorSmallActionChip("+0.1s") { shiftAllCues(100L) }
+                                EditorSmallActionChip("+0.5s") { shiftAllCues(500L) }
+                                EditorSmallActionChip("Urutkan", icon = Icons.Default.SwapVert) {
+                                    cues = cues.sortedBy { it.timeMs }
+                                    hasUnsavedChanges = true
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = palette.border.copy(alpha = 0.35f), thickness = 0.5.dp)
+
+                    if (cues.isEmpty()) {
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Belum ada baris subtitle", color = palette.textSecondary, fontSize = 13.sp)
+                                Button(
+                                    onClick = { insertCueAfter(null) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = palette.bgElevated, contentColor = palette.accent),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Tambah Baris Pertama", fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            item { Spacer(Modifier.height(4.dp)) }
+                            itemsIndexed(cues, key = { _, cue -> cue.uid }) { idx, cue ->
+                                SubtitleTimelineCueCard(
+                                    index = idx,
+                                    cue = cue,
+                                    showTimingTools = showTimingTools,
+                                    onTimeTextChange = { newTimeStr ->
+                                        val parsedMs = LrcVttSrtParser.parseFlexibleTimestampMs(newTimeStr)
+                                        cues = cues.map { item ->
+                                            if (item.uid == cue.uid) {
+                                                item.copy(
+                                                    timeText = newTimeStr,
+                                                    timeMs = parsedMs ?: item.timeMs,
+                                                    hasTimestampError = parsedMs == null
+                                                )
+                                            } else item
+                                        }
+                                        hasUnsavedChanges = true
+                                    },
+                                    onNudgeTime = { deltaMs ->
+                                        cues = cues.map { item ->
+                                            if (item.uid == cue.uid) {
+                                                val nextMs = (item.timeMs + deltaMs).coerceAtLeast(0L)
+                                                item.copy(
+                                                    timeMs = nextMs,
+                                                    timeText = LrcVttSrtParser.formatLrcTimestamp(nextMs),
+                                                    hasTimestampError = false
+                                                )
+                                            } else item
+                                        }
+                                        hasUnsavedChanges = true
+                                    },
+                                    onTextChange = { newText ->
+                                        cues = cues.map { item ->
+                                            if (item.uid == cue.uid) item.copy(text = newText) else item
+                                        }
+                                        hasUnsavedChanges = true
+                                    },
+                                    onInsertBelow = { insertCueAfter(idx) },
+                                    onDelete = {
+                                        cues = cues.filterNot { it.uid == cue.uid }
+                                        hasUnsavedChanges = true
+                                    },
+                                    onPreviewSeek = onPreviewTimeMs?.let { seekFn -> { seekFn(cue.timeMs) } }
+                                )
+                            }
+                            item { Spacer(Modifier.height(10.dp)) }
+                        }
+                    }
+                } else {
+                    // Raw Text Editor Mode
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(palette.bgSurface)
+                                .border(0.5.dp, palette.border.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                                .verticalScroll(rememberScrollState())
+                                .padding(12.dp)
+                        ) {
+                            BasicTextField(
+                                value = rawText,
+                                onValueChange = {
+                                    rawText = it
+                                    hasUnsavedChanges = true
+                                },
+                                textStyle = TextStyle(
+                                    color = palette.textPrimary,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp,
+                                    lineHeight = 18.sp
+                                ),
+                                cursorBrush = SolidColor(palette.accent),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp)
+                            )
+                            if (rawText.isEmpty()) {
+                                Text(
+                                    text = "[00:00.00]Tulis isi subtitle di sini...",
+                                    color = palette.textMuted,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorModePill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalOmakoPalette.current
+    Surface(
+        color = if (selected) palette.accent else palette.bgElevated,
+        shape = RoundedCornerShape(18.dp),
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) palette.bgMain else palette.textSecondary,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                color = if (selected) palette.bgMain else palette.textSecondary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditorSmallActionChip(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    accent: Boolean = false,
+    onClick: () -> Unit
+) {
+    val palette = LocalOmakoPalette.current
+    Surface(
+        color = if (accent) palette.accent.copy(alpha = 0.16f) else palette.bgElevated,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (accent) palette.accent else palette.textSecondary,
+                    modifier = Modifier.size(13.dp)
+                )
+                Spacer(Modifier.width(3.dp))
+            }
+            Text(
+                text = label,
+                color = if (accent) palette.accent else palette.textPrimary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+private fun SubtitleTimelineCueCard(
+    index: Int,
+    cue: EditableSubtitleCue,
+    showTimingTools: Boolean,
+    onTimeTextChange: (String) -> Unit,
+    onNudgeTime: (Long) -> Unit,
+    onTextChange: (String) -> Unit,
+    onInsertBelow: () -> Unit,
+    onDelete: () -> Unit,
+    onPreviewSeek: (() -> Unit)? = null
+) {
+    val palette = LocalOmakoPalette.current
+    Surface(
+        color = palette.bgSurface,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                0.5.dp,
+                if (cue.hasTimestampError) palette.danger else palette.border.copy(alpha = 0.45f),
+                RoundedCornerShape(12.dp)
+            )
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "#${index + 1}",
+                    color = palette.textMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.width(28.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(palette.bgElevated)
+                        .border(
+                            0.5.dp,
+                            if (cue.hasTimestampError) palette.danger else palette.border.copy(alpha = 0.6f),
+                            RoundedCornerShape(8.dp)
+                        )
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    BasicTextField(
+                        value = cue.timeText,
+                        onValueChange = onTimeTextChange,
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = if (cue.hasTimestampError) palette.danger else palette.accent,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        cursorBrush = SolidColor(palette.accent),
+                        modifier = Modifier.width(74.dp)
+                    )
+                }
+                if (showTimingTools) {
+                    Spacer(Modifier.width(6.dp))
+                    EditorSmallActionChip("-0.2s") { onNudgeTime(-200L) }
+                    Spacer(Modifier.width(4.dp))
+                    EditorSmallActionChip("+0.2s") { onNudgeTime(200L) }
+                }
+                Spacer(Modifier.weight(1f))
+                if (onPreviewSeek != null) {
+                    IconButton(onClick = onPreviewSeek, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = "Dengar dari sini", tint = palette.accent, modifier = Modifier.size(16.dp))
+                    }
+                }
+                if (showTimingTools) {
+                    IconButton(onClick = onInsertBelow, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Add, contentDescription = "Sisipkan di bawah", tint = palette.textSecondary, modifier = Modifier.size(16.dp))
+                    }
+                }
+                IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus baris", tint = palette.danger.copy(alpha = 0.85f), modifier = Modifier.size(16.dp))
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(palette.bgElevated.copy(alpha = 0.65f))
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+            ) {
+                BasicTextField(
+                    value = cue.text,
+                    onValueChange = onTextChange,
+                    textStyle = TextStyle(
+                        color = palette.textPrimary,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp
+                    ),
+                    cursorBrush = SolidColor(palette.accent),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (cue.text.isEmpty()) {
+                    Text(
+                        text = "Tulis teks lirik/dialog...",
+                        color = palette.textMuted,
+                        fontSize = 13.sp
+                    )
                 }
             }
         }

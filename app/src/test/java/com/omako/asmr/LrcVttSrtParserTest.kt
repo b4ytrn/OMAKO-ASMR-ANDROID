@@ -3,6 +3,7 @@ package com.omako.asmr
 import com.omako.asmr.domain.parser.LrcVttSrtParser
 import com.omako.asmr.player.mergeLocalTranslatedLyrics
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -91,5 +92,35 @@ class LrcVttSrtParserTest {
         val mergedDiff = mergeLocalTranslatedLyrics(orig, extraLineId, preferTranslatedTiming = true)
         assertEquals(3, mergedDiff.lines.size)
         assertEquals("Baris baru", mergedDiff.lines[1].translatedText)
+    }
+
+    @Test
+    fun vttAndSrtSerializationRoundTrips() {
+        val originalLrc = LrcVttSrtParser.parse("[00:02.50]Baris satu\n[00:06.00]Baris dua", "lrc")
+        val vttOut = originalLrc.toFormattedString("vtt")
+        assertTrue(vttOut.startsWith("WEBVTT"))
+        assertTrue(vttOut.contains("00:00:02.500 --> 00:00:06.000"))
+
+        val reparsedFromVtt = LrcVttSrtParser.parse(vttOut, "vtt")
+        assertEquals(2, reparsedFromVtt.lines.size)
+        assertEquals(2500L, reparsedFromVtt.lines[0].timeMs)
+        assertEquals("Baris satu", reparsedFromVtt.lines[0].text)
+
+        val srtOut = originalLrc.toFormattedString("srt")
+        assertTrue(srtOut.contains("00:00:02,500 --> 00:00:06,000"))
+        val reparsedFromSrt = LrcVttSrtParser.parse(srtOut, "srt")
+        assertEquals(2, reparsedFromSrt.lines.size)
+        assertEquals(6000L, reparsedFromSrt.lines[1].timeMs)
+    }
+
+    @Test
+    fun parseFlexibleTimestampFormats() {
+        assertEquals(1500L, LrcVttSrtParser.parseFlexibleTimestampMs("00:01.50"))
+        assertEquals(1500L, LrcVttSrtParser.parseFlexibleTimestampMs("[00:01.50]"))
+        assertEquals(65_250L, LrcVttSrtParser.parseFlexibleTimestampMs("01:05.250"))
+        assertEquals(3_661_000L, LrcVttSrtParser.parseFlexibleTimestampMs("01:01:01.000"))
+        assertEquals(12_000L, LrcVttSrtParser.parseFlexibleTimestampMs("00:12"))
+        assertNull(LrcVttSrtParser.parseFlexibleTimestampMs("00:99.00"))
+        assertNull(LrcVttSrtParser.parseFlexibleTimestampMs("invalid"))
     }
 }

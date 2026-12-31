@@ -210,6 +210,53 @@ class PlaybackController @Inject constructor(
         _state.update { it.copy(queue = currentQueue) }
     }
 
+    /** Removes the track at [index] from the active queue while keeping `currentIndex` and shuffle history aligned. */
+    fun removeFromQueue(index: Int) {
+        val st = _state.value
+        val currentQueue = st.queue.toMutableList()
+        if (index !in currentQueue.indices) return
+
+        currentQueue.removeAt(index)
+        val updatedShuffle = shuffleHistory.mapNotNull { prevIdx ->
+            when {
+                prevIdx == index -> null
+                prevIdx > index -> prevIdx - 1
+                else -> prevIdx
+            }
+        }
+        shuffleHistory.clear()
+        updatedShuffle.forEach { shuffleHistory.addLast(it) }
+
+        if (currentQueue.isEmpty()) {
+            dismissPlayer()
+            return
+        }
+
+        val curIdx = st.currentIndex
+        when {
+            index < curIdx -> {
+                _state.update { it.copy(queue = currentQueue, currentIndex = curIdx - 1) }
+            }
+            index == curIdx -> {
+                saveHistoryImmediate()
+                val nextIdx = curIdx.coerceAtMost(currentQueue.lastIndex)
+                _state.update {
+                    it.copy(
+                        queue = currentQueue,
+                        currentIndex = nextIdx,
+                        lrcDocument = null,
+                        activeLyricIndex = -1,
+                        errorMessage = null
+                    )
+                }
+                loadAndPlayIndex(nextIdx, 0L)
+            }
+            else -> {
+                _state.update { it.copy(queue = currentQueue) }
+            }
+        }
+    }
+
     fun playIndex(index: Int, startPositionMs: Long = 0L) {
         val queue = _state.value.queue
         if (index !in queue.indices) return
@@ -449,6 +496,12 @@ class PlaybackController @Inject constructor(
             engine.applyFx(_state.value.fxState)
             loadLyricsForCurrentTrack(offlineMatch)
             saveHistoryImmediate()
+        }
+    }
+
+    fun reloadLyricsForWork(workId: Long) {
+        if (_state.value.currentWork?.id == workId && _state.value.currentTrack != null) {
+            loadLyricsForCurrentTrack()
         }
     }
 

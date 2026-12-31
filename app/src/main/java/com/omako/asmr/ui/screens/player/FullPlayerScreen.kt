@@ -59,6 +59,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Forward30
@@ -899,6 +900,18 @@ fun FullPlayerScreen(
                                                         text = LocalAudioDurationReader.formatDuration(qTrack.durationSec),
                                                         color = palette.textSecondary,
                                                         fontSize = 11.sp
+                                                    )
+                                                }
+                                                Spacer(Modifier.width(4.dp))
+                                                IconButton(
+                                                    onClick = { playbackController.removeFromQueue(idx) },
+                                                    modifier = Modifier.size(30.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Close,
+                                                        contentDescription = "Hapus dari queue",
+                                                        tint = palette.textSecondary,
+                                                        modifier = Modifier.size(16.dp)
                                                     )
                                                 }
                                             }

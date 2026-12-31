@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -80,9 +81,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -114,6 +118,7 @@ import com.omako.asmr.player.PlaybackController
 import com.omako.asmr.ui.components.AddToPlaylistDialog
 import com.omako.asmr.ui.components.DownloadSelectSheet
 import com.omako.asmr.ui.components.PillBadge
+import com.omako.asmr.ui.components.SubtitleEditorDialog
 import com.omako.asmr.ui.components.TextPreviewDialog
 import com.omako.asmr.ui.components.ZoomableImageDialog
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -123,6 +128,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
 
@@ -140,7 +146,17 @@ data class WorkDetailUiState(
     val filterText: String = "",
     val playlists: List<PlaylistItem> = emptyList(),
     val previewImage: Pair<String, Any>? = null,
-    val previewText: Pair<String, String>? = null
+    val previewText: Pair<String, String>? = null,
+    val editingSubtitle: SubtitleEditTarget? = null,
+    val isSavingSubtitle: Boolean = false
+)
+
+data class SubtitleEditTarget(
+    val workId: Long,
+    val node: WorkTrackNode,
+    val content: String,
+    val extension: String,
+    val isSubtitle: Boolean
 )
 
 @HiltViewModel
@@ -236,28 +252,42 @@ class WorkDetailViewModel @Inject constructor(
         }
     }
 
+    private fun applyRefreshedOfflineBundle(refreshed: OfflineWorkBundle?, closeSubtitleEditor: Boolean = false) {
+        if (refreshed == null) {
+            if (closeSubtitleEditor) {
+                _uiState.update { it.copy(editingSubtitle = null, isSavingSubtitle = false) }
+            }
+            return
+        }
+        val online = lastOnlineBundle
+        if (_uiState.value.isOfflineView || online == null) {
+            _uiState.update {
+                it.copy(
+                    work = refreshed.work,
+                    tree = refreshed.tree,
+                    audioTracks = refreshed.audioTracks,
+                    editingSubtitle = if (closeSubtitleEditor) null else it.editingSubtitle,
+                    isSavingSubtitle = if (closeSubtitleEditor) false else it.isSavingSubtitle
+                )
+            }
+        } else {
+            val (mergedTree, mergedAudios) = mergeLocalFilesIntoOnlineTree(online.tree, refreshed)
+            _uiState.update {
+                it.copy(
+                    tree = mergedTree,
+                    audioTracks = mergedAudios,
+                    editingSubtitle = if (closeSubtitleEditor) null else it.editingSubtitle,
+                    isSavingSubtitle = if (closeSubtitleEditor) false else it.isSavingSubtitle
+                )
+            }
+        }
+    }
+
     fun refreshLocalChanges(workId: Long) {
         if (_uiState.value.work == null) return
         viewModelScope.launch {
-            val refreshed = offlineScannerRepository.rescanWork(workId) ?: return@launch
-            val online = lastOnlineBundle
-            if (_uiState.value.isOfflineView || online == null) {
-                _uiState.update {
-                    it.copy(
-                        work = refreshed.work,
-                        tree = refreshed.tree,
-                        audioTracks = refreshed.audioTracks
-                    )
-                }
-            } else {
-                val (mergedTree, mergedAudios) = mergeLocalFilesIntoOnlineTree(online.tree, refreshed)
-                _uiState.update {
-                    it.copy(
-                        tree = mergedTree,
-                        audioTracks = mergedAudios
-                    )
-                }
-            }
+            val refreshed = offlineScannerRepository.rescanWork(workId)
+            applyRefreshedOfflineBundle(refreshed)
         }
     }
 
@@ -480,29 +510,105 @@ class WorkDetailViewModel @Inject constructor(
 
     fun openTextNode(node: WorkTrackNode, context: android.content.Context) {
         viewModelScope.launch(Dispatchers.IO) {
-            val content = when {
-                node.localUri != null -> {
-                    val uri = Uri.parse(node.localUri)
-                    runCatching {
-                        if (uri.scheme == "file" && uri.path != null) {
-                            File(uri.path!!).readText()
-                        } else {
-                            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                        }
-                    }.getOrNull() ?: "Cannot read local file"
+            if (node.localUri != null) {
+                val uri = Uri.parse(node.localUri)
+                val localText = runCatching {
+                    if (uri.scheme == "file" && uri.path != null) {
+                        File(uri.path!!).readText(Charsets.UTF_8)
+                    } else {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    }
+                }.getOrNull()
+                if (localText != null) {
+                    val ext = node.extension.ifBlank { node.title.substringAfterLast('.', "txt") }
+                    val isSub = SubtitlePairing.isSubtitleFile(node.title)
+                    val targetWorkId = _uiState.value.work?.id ?: 0L
+                    _uiState.update {
+                        it.copy(
+                            editingSubtitle = SubtitleEditTarget(
+                                workId = targetWorkId,
+                                node = node,
+                                content = localText,
+                                extension = ext,
+                                isSubtitle = isSub
+                            ),
+                            isSavingSubtitle = false
+                        )
+                    }
+                } else {
+                    _uiState.update { it.copy(previewText = node.title to "Cannot read local file") }
                 }
-                !node.streamUrl.isNullOrBlank() -> {
-                    runCatching { workDetailRepository.fetchRawText(node.streamUrl) }
-                        .getOrElse { "Failed to load text: ${it.localizedMessage}" }
-                }
-                else -> "Preview unavailable"
+                return@launch
             }
-            _uiState.update { it.copy(previewText = node.title to content) }
+
+            val remoteContent = if (!node.streamUrl.isNullOrBlank()) {
+                runCatching { workDetailRepository.fetchRawText(node.streamUrl) }
+                    .getOrElse { "Failed to load text: ${it.localizedMessage}" }
+            } else {
+                "Preview unavailable"
+            }
+            _uiState.update { it.copy(previewText = node.title to remoteContent) }
         }
     }
 
     fun closeText() {
         _uiState.update { it.copy(previewText = null) }
+    }
+
+    fun closeSubtitleEditor() {
+        _uiState.update { it.copy(editingSubtitle = null, isSavingSubtitle = false) }
+    }
+
+    fun seekIfPlayingWork(workId: Long, timeMs: Long) {
+        if (playbackController.state.value.currentWork?.id == workId) {
+            playbackController.seekTo(timeMs)
+        }
+    }
+
+    fun saveSubtitleEdit(
+        target: SubtitleEditTarget,
+        newContent: String,
+        context: android.content.Context,
+        onToast: (String) -> Unit
+    ) {
+        val localUriStr = target.node.localUri ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingSubtitle = true) }
+            val writeResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    val uri = Uri.parse(localUriStr)
+                    if (uri.scheme == "file" && uri.path != null) {
+                        val dest = File(uri.path!!)
+                        val tmp = File(dest.parentFile, "${dest.name}.tmp")
+                        tmp.writeText(newContent, Charsets.UTF_8)
+                        if (!tmp.renameTo(dest)) {
+                            dest.writeText(newContent, Charsets.UTF_8)
+                            tmp.delete()
+                        }
+                    } else {
+                        val out = runCatching { context.contentResolver.openOutputStream(uri, "wt") }.getOrNull()
+                            ?: context.contentResolver.openOutputStream(uri, "w")
+                            ?: error("Cannot open output stream for ${target.node.title}")
+                        out.use { stream ->
+                            stream.write(newContent.toByteArray(Charsets.UTF_8))
+                            stream.flush()
+                        }
+                    }
+                }
+            }
+            writeResult.onSuccess {
+                val workId = _uiState.value.work?.id ?: target.workId
+                val refreshed = if (workId > 0L) offlineScannerRepository.rescanWork(workId) else null
+                applyRefreshedOfflineBundle(refreshed, closeSubtitleEditor = true)
+                if (workId > 0L) {
+                    playbackController.reloadLyricsForWork(workId)
+                }
+                onToast("Saved ${target.node.title}")
+            }.onFailure { err ->
+                _uiState.update { it.copy(isSavingSubtitle = false) }
+                onToast("Failed to save: ${err.localizedMessage ?: "Write error"}")
+            }
+        }
     }
 
     fun loadPlaylists(onToast: (String) -> Unit) {
@@ -606,6 +712,19 @@ fun WorkDetailScreen(
 
     state.previewText?.let { (title, content) ->
         TextPreviewDialog(title = title, content = content, onDismiss = { viewModel.closeText() })
+    }
+
+    state.editingSubtitle?.let { target ->
+        SubtitleEditorDialog(
+            title = target.node.title,
+            initialContent = target.content,
+            extension = target.extension,
+            isSubtitle = target.isSubtitle,
+            isSaving = state.isSavingSubtitle,
+            onPreviewTimeMs = { timeMs -> viewModel.seekIfPlayingWork(workId, timeMs) },
+            onDismiss = { viewModel.closeSubtitleEditor() },
+            onSave = { updated -> viewModel.saveSubtitleEdit(target, updated, context, onToast) }
+        )
     }
 
     if (showDownloadSelect && state.work != null) {
@@ -1242,11 +1361,27 @@ private fun TrackTreeRow(
                         add("SUB")
                     }
                 }
-                if (metaParts.isNotEmpty()) {
+                if (metaParts.isNotEmpty() || isSaved) {
                     Spacer(Modifier.height(2.dp))
+                    val baseMetaColor = if (node.hasSubtitle) palette.subtitle else palette.textSecondary
+                    val metaAnnotated = buildAnnotatedString {
+                        if (metaParts.isNotEmpty()) {
+                            append(metaParts.joinToString(" • "))
+                        }
+                        if (isSaved) {
+                            if (metaParts.isNotEmpty()) {
+                                withStyle(SpanStyle(color = palette.textMuted)) {
+                                    append(" • ")
+                                }
+                            }
+                            withStyle(SpanStyle(color = palette.success, fontWeight = FontWeight.SemiBold)) {
+                                append("✓ Saved")
+                            }
+                        }
+                    }
                     Text(
-                        text = metaParts.joinToString(" • "),
-                        color = if (node.hasSubtitle) palette.subtitle else palette.textSecondary,
+                        text = metaAnnotated,
+                        color = baseMetaColor,
                         fontSize = 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1255,13 +1390,12 @@ private fun TrackTreeRow(
             }
         }
 
-        if (isSaved && node.type != TrackNodeType.FOLDER) {
-            Box(
-                modifier = Modifier
-                    .padding(horizontal = 6.dp)
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(palette.success)
+        if (node.localUri != null && node.type == TrackNodeType.TEXT) {
+            Icon(
+                imageVector = Icons.Default.Edit,
+                contentDescription = "Edit",
+                tint = palette.textSecondary,
+                modifier = Modifier.padding(horizontal = 4.dp).size(15.dp)
             )
         }
 
