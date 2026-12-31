@@ -2,6 +2,7 @@ package com.omako.asmr.data.repository
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import com.omako.asmr.core.config.ConfigRepository
 import com.omako.asmr.core.storage.FilenameSanitizer
@@ -14,21 +15,32 @@ import com.omako.asmr.domain.parser.LocalAudioDurationReader
 import com.omako.asmr.domain.parser.SubtitlePairing
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
+@Serializable
 data class OfflineWorkBundle(
     val work: WorkItem,
     val tree: List<WorkTrackNode>,
     val audioTracks: List<WorkTrackNode>,
     val folderPathOrUri: String,
-    val savedRelPaths: Set<String>
+    val savedRelPaths: Set<String>,
+    val lastModifiedMs: Long = 0L
 )
 
 data class LocalTrackResolution(
@@ -37,11 +49,27 @@ data class LocalTrackResolution(
     val translatedSubtitlesByLang: Map<String, Uri> = emptyMap()
 )
 
+@Serializable
+private data class OfflineIndexSnapshot(
+    val version: Int = 1,
+    val rootKey: String = "",
+    val bundles: List<OfflineWorkBundle> = emptyList()
+)
+
 private data class ScannedFileEntry(
     val name: String,
     val relPath: String,
     val uri: Uri,
-    val sizeBytes: Long
+    val sizeBytes: Long,
+    val lastModifiedMs: Long = 0L
+)
+
+private data class SafChildEntry(
+    val documentId: String,
+    val name: String,
+    val isDirectory: Boolean,
+    val sizeBytes: Long,
+    val lastModifiedMs: Long
 )
 
 @Singleton
@@ -61,66 +89,91 @@ class OfflineScannerRepository @Inject constructor(
     private val _bundlesById = MutableStateFlow<Map<Long, OfflineWorkBundle>>(emptyMap())
     val bundlesById: StateFlow<Map<Long, OfflineWorkBundle>> = _bundlesById.asStateFlow()
 
+    private val scanMutex = Mutex()
     private val rjRegex = Regex("\\[(RJ\\d{6,8})\\]\\s*(.*)", RegexOption.IGNORE_CASE)
+    private var loadedCacheRootKey: String? = null
 
-    suspend fun rescan(): List<OfflineWorkBundle> = withContext(Dispatchers.IO) {
-        val cfg = configRepository.current()
-        val prevMap = _bundlesById.value
-        val bundles = if (cfg.downloadsTreeUri.isNotBlank()) {
-            scanSafTree(cfg.downloadsTreeUri, prevMap)
-        } else {
-            scanLocalDirectory(storagePathResolver.getDefaultDownloadsRoot(), prevMap)
+    /**
+     * Scans the offline library. Uses persistent disk index cache + incremental folder fingerprints
+     * and skips reading MediaMetadataRetriever audio durations during bulk scans for fast startup.
+     */
+    suspend fun rescan(forceFull: Boolean = false): List<OfflineWorkBundle> = withContext(Dispatchers.IO) {
+        scanMutex.withLock {
+            val cfg = configRepository.current()
+            val rootKey = cfg.downloadsTreeUri.ifBlank { "default" }
+            ensureCacheLoaded(rootKey)
+
+            val prevMap = if (loadedCacheRootKey == rootKey) _bundlesById.value else emptyMap()
+            val bundles = if (cfg.downloadsTreeUri.isNotBlank()) {
+                scanSafTree(cfg.downloadsTreeUri, prevMap, forceFull = forceFull)
+            } else {
+                scanLocalDirectory(storagePathResolver.getDefaultDownloadsRoot(), prevMap, forceFull = forceFull)
+            }
+
+            val sorted = bundles.sortedByDescending { it.work.id }
+            publishAndSaveSnapshot(rootKey, sorted)
+            sorted
         }
-
-        val sorted = bundles.sortedByDescending { it.work.id }
-        _offlineWorks.value = sorted
-        _bundlesById.value = sorted.associateBy { it.work.id }
-        _savedWorkIds.value = sorted.map { it.work.id }.toSet()
-        sorted
     }
 
     /**
-     * Fast single-work rescan to pick up externally edited or newly added .lrc / media files
-     * without re-scanning the entire Downloads library.
+     * Single-work rescan to pick up externally edited or newly added `.lrc` / media files
+     * and lazily resolve audio durations for this work without scanning the entire Downloads folder.
      */
     suspend fun rescanWork(workId: Long): OfflineWorkBundle? = withContext(Dispatchers.IO) {
-        val cfg = configRepository.current()
-        val prev = _bundlesById.value[workId]
+        scanMutex.withLock {
+            val cfg = configRepository.current()
+            val rootKey = cfg.downloadsTreeUri.ifBlank { "default" }
+            ensureCacheLoaded(rootKey)
+            val prev = _bundlesById.value[workId]
 
-        val updated: OfflineWorkBundle? = if (cfg.downloadsTreeUri.isNotBlank()) {
-            val treeUri = runCatching { Uri.parse(cfg.downloadsTreeUri) }.getOrNull()
-            val root = treeUri?.let { DocumentFile.fromTreeUri(context, it) }
-            val workDir = root?.listFiles()?.firstOrNull { dir ->
-                dir.isDirectory && (
-                    (prev != null && dir.uri.toString() == prev.folderPathOrUri) ||
-                        folderMatchesWorkId(dir.name, workId)
+            val updated: OfflineWorkBundle? = if (cfg.downloadsTreeUri.isNotBlank()) {
+                val treeUri = runCatching { Uri.parse(cfg.downloadsTreeUri) }.getOrNull()
+                val rootDocId = treeUri?.let { runCatching { DocumentsContract.getTreeDocumentId(it) }.getOrNull() }
+                if (treeUri != null && rootDocId != null) {
+                    val match = querySafChildren(treeUri, rootDocId).firstOrNull { child ->
+                        child.isDirectory && (
+                            (prev != null && DocumentsContract.buildDocumentUriUsingTree(treeUri, child.documentId).toString() == prev.folderPathOrUri) ||
+                                folderMatchesWorkId(child.name, workId)
+                            )
+                    }
+                    match?.let {
+                        scanSafWorkDir(
+                            treeUri = treeUri,
+                            workDirDocId = it.documentId,
+                            workDirName = it.name,
+                            dirLastModifiedMs = it.lastModifiedMs,
+                            previousBundle = prev,
+                            readDurations = true
+                        )
+                    }
+                } else null
+            } else {
+                val root = storagePathResolver.getDefaultDownloadsRoot()
+                val workDir = prev?.folderPathOrUri
+                    ?.takeIf { !it.startsWith("content://") }
+                    ?.let { File(it) }
+                    ?.takeIf { it.exists() && it.isDirectory }
+                    ?: root.listFiles()?.firstOrNull { it.isDirectory && folderMatchesWorkId(it.name, workId) }
+                workDir?.let {
+                    scanLocalWorkDir(
+                        workDir = it,
+                        previousBundle = prev,
+                        readDurations = true,
+                        forceFull = true
                     )
+                }
             }
-            workDir?.let { scanSafWorkDir(it, prev) }
-        } else {
-            val root = storagePathResolver.getDefaultDownloadsRoot()
-            val workDir = prev?.folderPathOrUri
-                ?.takeIf { !it.startsWith("content://") }
-                ?.let { File(it) }
-                ?.takeIf { it.exists() && it.isDirectory }
-                ?: root.listFiles()?.firstOrNull { it.isDirectory && folderMatchesWorkId(it.name, workId) }
-            workDir?.let { scanLocalWorkDir(it, prev) }
-        }
 
-        if (updated != null) {
-            val nextMap = _bundlesById.value.toMutableMap().apply { put(updated.work.id, updated) }
-            val sorted = nextMap.values.sortedByDescending { it.work.id }
-            _bundlesById.value = nextMap
-            _offlineWorks.value = sorted
-            _savedWorkIds.value = nextMap.keys.toSet()
-        } else if (prev != null) {
-            val nextMap = _bundlesById.value.toMutableMap().apply { remove(workId) }
-            val sorted = nextMap.values.sortedByDescending { it.work.id }
-            _bundlesById.value = nextMap
-            _offlineWorks.value = sorted
-            _savedWorkIds.value = nextMap.keys.toSet()
+            if (updated != null) {
+                val nextMap = _bundlesById.value.toMutableMap().apply { put(updated.work.id, updated) }
+                publishAndSaveSnapshot(rootKey, nextMap.values.sortedByDescending { it.work.id })
+            } else if (prev != null) {
+                val nextMap = _bundlesById.value.toMutableMap().apply { remove(workId) }
+                publishAndSaveSnapshot(rootKey, nextMap.values.sortedByDescending { it.work.id })
+            }
+            updated
         }
-        updated
     }
 
     fun getBundle(workId: Long): OfflineWorkBundle? = _bundlesById.value[workId]
@@ -167,8 +220,50 @@ class OfflineScannerRepository @Inject constructor(
         } else {
             File(target).deleteRecursively()
         }
-        rescan()
+        rescan(forceFull = false)
         deleted
+    }
+
+    private fun indexFile(): File = File(storagePathResolver.getCacheRoot(), "offline_index.json")
+
+    private fun ensureCacheLoaded(rootKey: String) {
+        if (loadedCacheRootKey == rootKey && _bundlesById.value.isNotEmpty()) return
+        if (loadedCacheRootKey != null && loadedCacheRootKey != rootKey) {
+            _offlineWorks.value = emptyList()
+            _bundlesById.value = emptyMap()
+            _savedWorkIds.value = emptySet()
+        }
+        loadedCacheRootKey = rootKey
+        val file = indexFile()
+        if (!file.exists()) return
+        val snapshot = runCatching {
+            json.decodeFromString<OfflineIndexSnapshot>(file.readText(Charsets.UTF_8))
+        }.getOrNull() ?: return
+        if (snapshot.version != 1 || snapshot.rootKey != rootKey) return
+        val sorted = snapshot.bundles.sortedByDescending { it.work.id }
+        _offlineWorks.value = sorted
+        _bundlesById.value = sorted.associateBy { it.work.id }
+        _savedWorkIds.value = sorted.map { it.work.id }.toSet()
+    }
+
+    private fun publishAndSaveSnapshot(rootKey: String, sorted: List<OfflineWorkBundle>) {
+        loadedCacheRootKey = rootKey
+        _offlineWorks.value = sorted
+        _bundlesById.value = sorted.associateBy { it.work.id }
+        _savedWorkIds.value = sorted.map { it.work.id }.toSet()
+        runCatching {
+            val file = indexFile()
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            val encoded = json.encodeToString(
+                OfflineIndexSnapshot(version = 1, rootKey = rootKey, bundles = sorted)
+            )
+            tmp.writeText(encoded, Charsets.UTF_8)
+            if (file.exists()) file.delete()
+            if (!tmp.renameTo(file)) {
+                file.writeText(encoded, Charsets.UTF_8)
+                tmp.delete()
+            }
+        }
     }
 
     private fun folderMatchesWorkId(folderName: String?, workId: Long): Boolean {
@@ -178,31 +273,54 @@ class OfflineScannerRepository @Inject constructor(
         return digits == workId
     }
 
-    private fun scanLocalDirectory(
+    private suspend fun scanLocalDirectory(
         root: File,
-        prevMap: Map<Long, OfflineWorkBundle> = emptyMap()
+        prevMap: Map<Long, OfflineWorkBundle>,
+        forceFull: Boolean
     ): List<OfflineWorkBundle> {
         if (!root.exists() || !root.isDirectory) return emptyList()
         val dirs = root.listFiles()?.filter { it.isDirectory } ?: return emptyList()
-        return dirs.mapNotNull { workDir ->
-            val prev = prevMap.values.firstOrNull {
-                it.folderPathOrUri == workDir.absolutePath || folderMatchesWorkId(workDir.name, it.work.id)
-            }
-            scanLocalWorkDir(workDir, prev)
+        val prevByPath = prevMap.values.associateBy { it.folderPathOrUri }
+        val semaphore = Semaphore(4)
+
+        return coroutineScope {
+            dirs.map { workDir ->
+                async {
+                    semaphore.withPermit {
+                        val prev = prevByPath[workDir.absolutePath]
+                            ?: prevMap.values.firstOrNull { folderMatchesWorkId(workDir.name, it.work.id) }
+                        scanLocalWorkDir(
+                            workDir = workDir,
+                            previousBundle = prev,
+                            readDurations = false,
+                            forceFull = forceFull
+                        )
+                    }
+                }
+            }.awaitAll().filterNotNull()
         }
     }
 
-    private fun scanLocalWorkDir(workDir: File, previousBundle: OfflineWorkBundle?): OfflineWorkBundle? {
+    private fun scanLocalWorkDir(
+        workDir: File,
+        previousBundle: OfflineWorkBundle?,
+        readDurations: Boolean,
+        forceFull: Boolean
+    ): OfflineWorkBundle? {
         val files = mutableListOf<ScannedFileEntry>()
-        var metadataText: String? = null
+        var metadataFile: File? = null
         var coverUri: Uri? = null
+        var fingerprint = workDir.lastModified()
 
         workDir.walkTopDown().forEach { f ->
             if (!f.isFile || f.name.endsWith(".part") || f.name.endsWith(".tmp")) return@forEach
             val rel = f.relativeTo(workDir).invariantSeparatorsPath
+            val mod = f.lastModified()
+            val len = f.length()
+            fingerprint = fingerprint * 31L + rel.hashCode() + len + mod
             when {
                 f.name.equals("metadata.json", ignoreCase = true) -> {
-                    metadataText = runCatching { f.readText() }.getOrNull()
+                    metadataFile = f
                 }
                 f.name.equals("cover.jpg", ignoreCase = true) -> {
                     coverUri = Uri.fromFile(f)
@@ -211,7 +329,7 @@ class OfflineScannerRepository @Inject constructor(
                     SubtitlePairing.isImageFile(f.name) ||
                     SubtitlePairing.isSubtitleFile(f.name) ||
                     SubtitlePairing.isTextFile(f.name) -> {
-                    files.add(ScannedFileEntry(f.name, rel, Uri.fromFile(f), f.length()))
+                    files.add(ScannedFileEntry(f.name, rel, Uri.fromFile(f), len, mod))
                 }
             }
         }
@@ -220,76 +338,162 @@ class OfflineScannerRepository @Inject constructor(
             return null
         }
 
+        if (!forceFull && !readDurations && previousBundle != null && previousBundle.lastModifiedMs == fingerprint) {
+            return previousBundle
+        }
+
+        val metadataText = metadataFile?.let { runCatching { it.readText() }.getOrNull() }
         return buildBundle(
             folderName = workDir.name,
             folderPathOrUri = workDir.absolutePath,
             metadataText = metadataText,
             coverUri = coverUri,
             entries = files,
-            previousBundle = previousBundle
+            previousBundle = previousBundle,
+            readDurations = readDurations,
+            fingerprint = fingerprint
         )
     }
 
-    private fun scanSafTree(
+    private suspend fun scanSafTree(
         treeUriStr: String,
-        prevMap: Map<Long, OfflineWorkBundle> = emptyMap()
+        prevMap: Map<Long, OfflineWorkBundle>,
+        forceFull: Boolean
     ): List<OfflineWorkBundle> {
         val treeUri = runCatching { Uri.parse(treeUriStr) }.getOrNull() ?: return emptyList()
-        val root = DocumentFile.fromTreeUri(context, treeUri) ?: return emptyList()
-        return root.listFiles().filter { it.isDirectory }.mapNotNull { workDir ->
-            val dirUriStr = workDir.uri.toString()
-            val prev = prevMap.values.firstOrNull {
-                it.folderPathOrUri == dirUriStr || folderMatchesWorkId(workDir.name, it.work.id)
-            }
-            scanSafWorkDir(workDir, prev)
+        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return emptyList()
+        val topChildren = querySafChildren(treeUri, rootDocId).filter { it.isDirectory }
+        val prevByPath = prevMap.values.associateBy { it.folderPathOrUri }
+        val semaphore = Semaphore(4)
+
+        return coroutineScope {
+            topChildren.map { workEntry ->
+                async {
+                    semaphore.withPermit {
+                        val dirUriStr = DocumentsContract.buildDocumentUriUsingTree(treeUri, workEntry.documentId).toString()
+                        val prev = prevByPath[dirUriStr]
+                            ?: prevMap.values.firstOrNull { folderMatchesWorkId(workEntry.name, it.work.id) }
+
+                        if (!forceFull && prev != null && workEntry.lastModifiedMs > 0L && prev.lastModifiedMs == workEntry.lastModifiedMs) {
+                            prev
+                        } else {
+                            scanSafWorkDir(
+                                treeUri = treeUri,
+                                workDirDocId = workEntry.documentId,
+                                workDirName = workEntry.name,
+                                dirLastModifiedMs = workEntry.lastModifiedMs,
+                                previousBundle = prev,
+                                readDurations = false
+                            )
+                        }
+                    }
+                }
+            }.awaitAll().filterNotNull()
         }
     }
 
-    private fun scanSafWorkDir(workDir: DocumentFile, previousBundle: OfflineWorkBundle?): OfflineWorkBundle? {
+    private fun scanSafWorkDir(
+        treeUri: Uri,
+        workDirDocId: String,
+        workDirName: String,
+        dirLastModifiedMs: Long,
+        previousBundle: OfflineWorkBundle?,
+        readDurations: Boolean
+    ): OfflineWorkBundle? {
         val files = mutableListOf<ScannedFileEntry>()
-        var metadataText: String? = null
+        var metadataUri: Uri? = null
         var coverUri: Uri? = null
 
-        fun walk(dir: DocumentFile, prefix: String) {
-            for (child in dir.listFiles()) {
-                val name = child.name ?: continue
-                val rel = if (prefix.isEmpty()) name else "$prefix/$name"
+        fun walk(dirDocId: String, prefix: String) {
+            for (child in querySafChildren(treeUri, dirDocId)) {
+                val rel = if (prefix.isEmpty()) child.name else "$prefix/${child.name}"
                 if (child.isDirectory) {
-                    walk(child, rel)
-                } else if (!name.endsWith(".part") && !name.endsWith(".tmp")) {
+                    walk(child.documentId, rel)
+                } else if (!child.name.endsWith(".part") && !child.name.endsWith(".tmp")) {
+                    val childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, child.documentId)
                     when {
-                        name.equals("metadata.json", ignoreCase = true) -> {
-                            metadataText = runCatching {
-                                context.contentResolver.openInputStream(child.uri)?.bufferedReader()?.use { it.readText() }
-                            }.getOrNull()
+                        child.name.equals("metadata.json", ignoreCase = true) -> {
+                            metadataUri = childUri
                         }
-                        name.equals("cover.jpg", ignoreCase = true) -> {
-                            coverUri = child.uri
+                        child.name.equals("cover.jpg", ignoreCase = true) -> {
+                            coverUri = childUri
                         }
-                        SubtitlePairing.isAudioFile(name) ||
-                            SubtitlePairing.isImageFile(name) ||
-                            SubtitlePairing.isSubtitleFile(name) ||
-                            SubtitlePairing.isTextFile(name) -> {
-                            files.add(ScannedFileEntry(name, rel, child.uri, child.length()))
+                        SubtitlePairing.isAudioFile(child.name) ||
+                            SubtitlePairing.isImageFile(child.name) ||
+                            SubtitlePairing.isSubtitleFile(child.name) ||
+                            SubtitlePairing.isTextFile(child.name) -> {
+                            files.add(ScannedFileEntry(child.name, rel, childUri, child.sizeBytes, child.lastModifiedMs))
                         }
                     }
                 }
             }
         }
 
-        walk(workDir, "")
+        walk(workDirDocId, "")
         if (files.none { SubtitlePairing.isAudioFile(it.name) || SubtitlePairing.isImageFile(it.name) }) {
             return null
         }
 
+        val metadataText = metadataUri?.let { uri ->
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()
+        }
+        val workDirUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, workDirDocId)
         return buildBundle(
-            folderName = workDir.name ?: "Work",
-            folderPathOrUri = workDir.uri.toString(),
+            folderName = workDirName,
+            folderPathOrUri = workDirUri.toString(),
             metadataText = metadataText,
             coverUri = coverUri,
             entries = files,
-            previousBundle = previousBundle
+            previousBundle = previousBundle,
+            readDurations = readDurations,
+            fingerprint = dirLastModifiedMs
         )
+    }
+
+    /**
+     * Queries direct children of a SAF directory via a single ContentResolver cursor instead of
+     * DocumentFile.listFiles(), which avoids repeated IPC roundtrips per file property.
+     */
+    private fun querySafChildren(treeUri: Uri, parentDocId: String): List<SafChildEntry> {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED
+        )
+        return runCatching {
+            val out = mutableListOf<SafChildEntry>()
+            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+
+                while (cursor.moveToNext()) {
+                    val docId = if (idIdx >= 0) cursor.getString(idIdx) else null
+                    val name = if (nameIdx >= 0) cursor.getString(nameIdx) else null
+                    if (docId.isNullOrBlank() || name.isNullOrBlank()) continue
+                    val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx) else null
+                    val size = if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) cursor.getLong(sizeIdx) else 0L
+                    val mod = if (modIdx >= 0 && !cursor.isNull(modIdx)) cursor.getLong(modIdx) else 0L
+                    out.add(
+                        SafChildEntry(
+                            documentId = docId,
+                            name = name,
+                            isDirectory = mime == DocumentsContract.Document.MIME_TYPE_DIR,
+                            sizeBytes = size,
+                            lastModifiedMs = mod
+                        )
+                    )
+                }
+            }
+            out
+        }.getOrDefault(emptyList())
     }
 
     private fun buildBundle(
@@ -298,7 +502,9 @@ class OfflineScannerRepository @Inject constructor(
         metadataText: String?,
         coverUri: Uri?,
         entries: List<ScannedFileEntry>,
-        previousBundle: OfflineWorkBundle? = null
+        previousBundle: OfflineWorkBundle? = null,
+        readDurations: Boolean = false,
+        fingerprint: Long = 0L
     ): OfflineWorkBundle {
         val meta = metadataText?.let {
             runCatching { json.decodeFromString<WorkMetadataJson>(it) }.getOrNull()
@@ -331,8 +537,10 @@ class OfflineScannerRepository @Inject constructor(
                 val cachedPrev = prevAudioByRelPath[entry.relPath]
                 if (cachedPrev != null && cachedPrev.sizeBytes == entry.sizeBytes && cachedPrev.durationSec > 0.0) {
                     cachedPrev.durationSec
-                } else {
+                } else if (readDurations) {
                     durationReader.readDurationSeconds(entry.uri)
+                } else {
+                    0.0
                 }
             } else {
                 0.0
@@ -379,7 +587,8 @@ class OfflineScannerRepository @Inject constructor(
             tree = hierarchicalTree,
             audioTracks = audioTracks,
             folderPathOrUri = folderPathOrUri,
-            savedRelPaths = savedRelPaths
+            savedRelPaths = savedRelPaths,
+            lastModifiedMs = fingerprint
         )
     }
 

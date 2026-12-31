@@ -125,10 +125,10 @@ class DownloadsViewModel @Inject constructor(
         }
     }
 
-    fun rescan(silent: Boolean = false) {
+    fun rescan(silent: Boolean = false, forceFull: Boolean = false) {
         viewModelScope.launch {
             if (!silent) _isScanning.value = true
-            val works = offlineScannerRepository.rescan()
+            val works = offlineScannerRepository.rescan(forceFull = forceFull)
             if (_translateTitles.value) translateOffline(works)
             if (!silent) _isScanning.value = false
         }
@@ -196,8 +196,8 @@ fun DownloadsScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 if (skipFirstResume) {
                     skipFirstResume = false
-                } else {
-                    viewModel.rescan(silent = true)
+                } else if (viewModel.offlineWorks.value.isEmpty()) {
+                    viewModel.rescan(silent = true, forceFull = false)
                 }
             }
         }
@@ -339,14 +339,14 @@ fun DownloadsScreen(
                         selectedLabelColor = palette.accent
                     )
                 )
-                IconButton(onClick = { viewModel.rescan(); onToast("Rescanned offline library") }) {
+                IconButton(onClick = { viewModel.rescan(forceFull = true); onToast("Rescanned offline library") }) {
                     Icon(Icons.Default.Refresh, contentDescription = "Rescan", tint = palette.accent)
                 }
             }
 
             PullToRefreshBox(
                 isRefreshing = isScanning,
-                onRefresh = { viewModel.rescan() },
+                onRefresh = { viewModel.rescan(forceFull = true) },
                 modifier = Modifier.fillMaxSize()
             ) {
                 if (offlineWorks.isEmpty()) {
@@ -355,7 +355,7 @@ fun DownloadsScreen(
                         title = "No downloaded works yet",
                         subtitle = "Downloaded audio & bonus images will appear here for offline playback.",
                         actionLabel = "Rescan Folder",
-                        onAction = { viewModel.rescan(); onToast("Rescanned offline library") }
+                        onAction = { viewModel.rescan(forceFull = true); onToast("Rescanned offline library") }
                     )
                 } else {
                     LazyVerticalGrid(

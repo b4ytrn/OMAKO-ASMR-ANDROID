@@ -39,10 +39,12 @@ data class WorkItem(
     val localFolderUri: String? = null
 )
 
+@Serializable
 enum class TrackNodeType {
     FOLDER, AUDIO, IMAGE, TEXT, OTHER
 }
 
+@Serializable
 data class WorkTrackNode(
     val id: String,
     val title: String,
