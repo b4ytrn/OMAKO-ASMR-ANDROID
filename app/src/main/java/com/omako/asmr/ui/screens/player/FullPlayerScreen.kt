@@ -1,8 +1,11 @@
 package com.omako.asmr.ui.screens.player
 
+import android.graphics.Bitmap
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -16,8 +19,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,6 +31,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,45 +39,53 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Bedtime
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Forward30
+import androidx.compose.material.icons.filled.Forward5
 import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Replay30
+import androidx.compose.material.icons.filled.Replay5
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -85,6 +100,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -109,16 +125,20 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.BitmapImage
 import coil3.compose.AsyncImage
 import com.omako.asmr.core.config.AppConfig
 import com.omako.asmr.core.config.ConfigRepository
 import com.omako.asmr.core.theme.LocalOmakoPalette
+import com.omako.asmr.domain.model.BuiltInAudioFxPresets
 import com.omako.asmr.domain.parser.LocalAudioDurationReader
 import com.omako.asmr.player.FloatingLyricOverlayService
 import com.omako.asmr.player.LoopMode
 import com.omako.asmr.player.PlaybackController
 import com.omako.asmr.player.SleepTimerAction
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
@@ -204,6 +224,21 @@ fun FullPlayerScreen(
 
     val work = playerState.currentWork
     val track = playerState.currentTrack
+    val coverUrl = work?.mainCoverUrl?.ifBlank { work.samCoverUrl }.orEmpty()
+
+    var coverColors by remember(coverUrl, palette.key) {
+        mutableStateOf(palette.accent to palette.accentDuo)
+    }
+    val glowPrimary by animateColorAsState(
+        targetValue = coverColors.first,
+        animationSpec = tween(550),
+        label = "coverGlowPrimary"
+    )
+    val glowSecondary by animateColorAsState(
+        targetValue = coverColors.second,
+        animationSpec = tween(550),
+        label = "coverGlowSecondary"
+    )
 
     if (showSleepDialog) {
         SleepTimerDialog(
@@ -233,27 +268,53 @@ fun FullPlayerScreen(
                 indication = null
             ) {}
     ) {
-        // Blurred ambient cover backdrop
-        if (!work?.mainCoverUrl.isNullOrBlank()) {
+        // Blurred ambient cover backdrop + dynamic cover-derived mesh gradient
+        if (coverUrl.isNotBlank()) {
             AsyncImage(
-                model = work?.mainCoverUrl,
+                model = coverUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                onSuccess = { success ->
+                    val bmp = (success.result.image as? BitmapImage)?.bitmap
+                    if (bmp != null) {
+                        scope.launch {
+                            val extracted = withContext(Dispatchers.Default) {
+                                extractCoverGradientColors(bmp, palette.accent, palette.accentDuo)
+                            }
+                            coverColors = extracted
+                        }
+                    }
+                },
                 modifier = Modifier
                     .fillMaxSize()
-                    .blur(40.dp)
-                    .alpha(0.24f)
+                    .blur(if (config.blurCovers) 56.dp else 44.dp)
+                    .alpha(if (config.blurCovers) 0.14f else 0.22f)
             )
         }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(palette.bgMain.copy(alpha = 0.65f), palette.bgMain.copy(alpha = 0.94f))
-                    )
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(glowPrimary.copy(alpha = 0.34f), Color.Transparent),
+                    center = Offset(size.width * 0.22f, size.height * 0.24f),
+                    radius = size.width * 0.85f
                 )
-        )
+            )
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(glowSecondary.copy(alpha = 0.28f), Color.Transparent),
+                    center = Offset(size.width * 0.78f, size.height * 0.38f),
+                    radius = size.width * 0.85f
+                )
+            )
+            drawRect(
+                brush = Brush.verticalGradient(
+                    0.0f to palette.bgMain.copy(alpha = 0.36f),
+                    0.45f to palette.bgMain.copy(alpha = 0.56f),
+                    0.75f to palette.bgMain.copy(alpha = 0.92f),
+                    1.0f to palette.bgMain
+                )
+            )
+        }
 
         Column(modifier = Modifier.fillMaxSize()) {
             // Drag handle + Top bar (swipe down to close)
@@ -274,64 +335,97 @@ fun FullPlayerScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                IconButton(onClick = onClose) {
-                    Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textPrimary)
-                }
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(enabled = work != null) {
-                            work?.let { onOpenWork(it.id, it.isOffline) }
-                        }
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    Surface(
+                        color = palette.bgSurface.copy(alpha = 0.62f),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onClose)
                     ) {
-                        Text(
-                            text = work?.rjCode ?: "Now Playing",
-                            color = palette.accent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        if (work != null) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = "Open Work Detail",
-                                tint = palette.accent,
-                                modifier = Modifier.size(12.dp)
-                            )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Close", tint = palette.textPrimary, modifier = Modifier.size(22.dp))
                         }
                     }
-                    Text(
-                        text = work?.title ?: "",
-                        color = palette.textSecondary,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = work != null) {
+                                work?.let { onOpenWork(it.id, it.isOffline) }
+                            }
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = work?.rjCode ?: "Now Playing",
+                                color = palette.accent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (work != null) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = "Open Work Detail",
+                                    tint = palette.accent,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = work?.title ?: "",
+                            color = palette.textSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            color = if (config.floatingLyricsEnabled) palette.accentDim.copy(alpha = 0.85f) else palette.bgSurface.copy(alpha = 0.62f),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = toggleFloatingLyrics)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.PictureInPictureAlt,
+                                    contentDescription = "Floating Desktop Lyrics",
+                                    tint = if (config.floatingLyricsEnabled) palette.accent else palette.textSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            color = if (playerState.sleepTimer.active) palette.warning.copy(alpha = 0.18f) else palette.bgSurface.copy(alpha = 0.62f),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .clickable { showSleepDialog = true }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.Bedtime,
+                                    contentDescription = "Sleep Timer",
+                                    tint = if (playerState.sleepTimer.active) palette.warning else palette.textSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
                 }
-                IconButton(onClick = toggleFloatingLyrics) {
-                    Icon(
-                        Icons.Default.PictureInPictureAlt,
-                        contentDescription = "Floating Desktop Lyrics",
-                        tint = if (config.floatingLyricsEnabled) palette.accent else palette.textSecondary
-                    )
-                }
-                IconButton(onClick = { showSleepDialog = true }) {
-                    Icon(
-                        Icons.Default.Bedtime,
-                        contentDescription = "Sleep Timer",
-                        tint = if (playerState.sleepTimer.active) palette.warning else palette.textSecondary
-                    )
-                }
-            }
             }
 
             if (playerState.sleepTimer.active) {
@@ -345,18 +439,41 @@ fun FullPlayerScreen(
                 )
             }
 
-            TabRow(
-                selectedTabIndex = selectedTab,
-                containerColor = Color.Transparent,
-                contentColor = palette.accent
+            // Segmented Pill Switcher (Player | Lyrics | Queue)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Player", fontSize = 12.sp) })
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    text = { Text("Lyrics", fontSize = 12.sp) },
-                    icon = { Icon(Icons.Default.Lyrics, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                )
+                Surface(
+                    color = palette.bgSurface.copy(alpha = 0.65f),
+                    shape = CircleShape
+                ) {
+                    Row(
+                        modifier = Modifier.padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf("Player", "Lyrics", "Queue").forEachIndexed { idx, label ->
+                            val selected = selectedTab == idx
+                            Surface(
+                                color = if (selected) palette.accent else Color.Transparent,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { selectedTab = idx }
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) palette.bgMain else palette.textSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             AnimatedContent(
@@ -382,23 +499,66 @@ fun FullPlayerScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .then(swipeDownToCloseModifier)
+                                .verticalScroll(rememberScrollState())
                                 .padding(horizontal = 24.dp, vertical = 12.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
-                            AsyncImage(
-                                model = work?.mainCoverUrl ?: work?.samCoverUrl,
-                                contentDescription = work?.title,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .size(236.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(palette.bgSurface)
-                                    .border(1.dp, palette.border, RoundedCornerShape(18.dp))
-                                    .then(if (config.blurCovers) Modifier.blur(24.dp) else Modifier)
-                            )
+                            Box(
+                                modifier = Modifier.padding(vertical = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                // Colored ambient aura behind cover card
+                                Box(
+                                    modifier = Modifier
+                                        .widthIn(max = 286.dp)
+                                        .fillMaxWidth(0.86f)
+                                        .aspectRatio(4f / 3f)
+                                        .graphicsLayer {
+                                            scaleX = 1.14f
+                                            scaleY = 1.18f
+                                        }
+                                        .blur(26.dp)
+                                        .background(
+                                            brush = Brush.radialGradient(
+                                                colors = listOf(
+                                                    glowPrimary.copy(alpha = 0.55f),
+                                                    glowSecondary.copy(alpha = 0.32f),
+                                                    Color.Transparent
+                                                )
+                                            ),
+                                            shape = RoundedCornerShape(28.dp)
+                                        )
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .widthIn(max = 280.dp)
+                                        .fillMaxWidth(0.84f)
+                                        .aspectRatio(4f / 3f)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(palette.bgSurface)
+                                ) {
+                                    AsyncImage(
+                                        model = coverUrl,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .blur(20.dp)
+                                            .alpha(0.35f)
+                                    )
+                                    AsyncImage(
+                                        model = coverUrl,
+                                        contentDescription = work?.title,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .then(if (config.blurCovers) Modifier.blur(24.dp) else Modifier)
+                                    )
+                                }
+                            }
 
-                            Spacer(Modifier.height(16.dp))
+                            Spacer(Modifier.height(18.dp))
 
                             Text(
                                 text = track?.title ?: "No track loaded",
@@ -409,24 +569,38 @@ fun FullPlayerScreen(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = work?.circleName ?: "",
-                                color = palette.textSecondary,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Spacer(Modifier.height(5.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val sourceIsOffline = track?.localUri != null || work?.isOffline == true
+                                if (playerState.queue.isNotEmpty() && playerState.currentIndex >= 0) {
+                                    Text(
+                                        text = "Track ${playerState.currentIndex + 1} / ${playerState.queue.size}",
+                                        color = palette.textSecondary,
+                                        fontSize = 12.sp
+                                    )
+                                    Text("•", color = palette.textMuted, fontSize = 12.sp)
+                                }
+                                Text(
+                                    text = if (sourceIsOffline) "OFFLINE" else "STREAM",
+                                    color = if (sourceIsOffline) palette.success else palette.accent,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
 
                             val activeLine = playerState.lrcDocument?.lines?.getOrNull(playerState.activeLyricIndex)
                             if (activeLine != null) {
                                 Spacer(Modifier.height(14.dp))
                                 Surface(
-                                    color = palette.bgSurface.copy(alpha = 0.88f),
-                                    shape = RoundedCornerShape(14.dp),
+                                    color = palette.bgSurface.copy(alpha = 0.68f),
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = BorderStroke(1.dp, palette.border.copy(alpha = 0.45f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .border(1.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                        .clip(RoundedCornerShape(16.dp))
                                         .clickable { selectedTab = 1 }
                                 ) {
                                     Column(
@@ -434,7 +608,9 @@ fun FullPlayerScreen(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
-                                        if (config.lyricsMode != "translated") {
+                                        val trans = activeLine.translatedText
+                                        val hasTrans = !trans.isNullOrBlank()
+                                        if (config.lyricsMode != "translated" || !hasTrans) {
                                             Text(
                                                 text = activeLine.text,
                                                 color = palette.textPrimary,
@@ -446,11 +622,10 @@ fun FullPlayerScreen(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                        val trans = activeLine.translatedText
-                                        if (config.lyricsMode != "original" && !trans.isNullOrBlank() && trans != activeLine.text) {
+                                        if (config.lyricsMode != "original" && hasTrans && trans != activeLine.text) {
                                             Text(
-                                                text = trans,
-                                                color = palette.accent,
+                                                text = trans!!,
+                                                color = palette.subtitle,
                                                 fontSize = 14.sp,
                                                 fontWeight = FontWeight.Medium,
                                                 lineHeight = 20.sp,
@@ -468,10 +643,34 @@ fun FullPlayerScreen(
                     1 -> {
                         val doc = playerState.lrcDocument
                         val listState = rememberLazyListState()
-                        LaunchedEffect(playerState.activeLyricIndex) {
+                        var autoScrollEnabled by remember(track?.id) { mutableStateOf(true) }
+                        var isProgrammaticScroll by remember { mutableStateOf(false) }
+
+                        LaunchedEffect(listState) {
+                            listState.interactionSource.interactions.collect { interaction ->
+                                if (interaction is DragInteraction.Start) {
+                                    autoScrollEnabled = false
+                                }
+                            }
+                        }
+
+                        LaunchedEffect(listState) {
+                            snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+                                if (scrolling && !isProgrammaticScroll) {
+                                    autoScrollEnabled = false
+                                }
+                            }
+                        }
+
+                        LaunchedEffect(playerState.activeLyricIndex, autoScrollEnabled) {
                             val idx = playerState.activeLyricIndex
-                            if (idx >= 0) {
-                                listState.animateScrollToItem((idx - 2).coerceAtLeast(0))
+                            if (autoScrollEnabled && idx >= 0) {
+                                isProgrammaticScroll = true
+                                try {
+                                    listState.animateScrollToItem((idx - 2).coerceAtLeast(0))
+                                } finally {
+                                    isProgrammaticScroll = false
+                                }
                             }
                         }
 
@@ -539,40 +738,169 @@ fun FullPlayerScreen(
                                     )
                                 }
                             } else {
-                                LazyColumn(
-                                    state = listState,
-                                    contentPadding = PaddingValues(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.fillMaxSize()
-                                ) {
-                                    itemsIndexed(doc.lines) { idx, line ->
-                                        val isActive = idx == playerState.activeLyricIndex
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(if (isActive) palette.accentDim.copy(alpha = 0.45f) else Color.Transparent)
-                                                .clickable { playbackController.seekTo(line.timeMs) }
-                                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                    LazyColumn(
+                                        state = listState,
+                                        contentPadding = PaddingValues(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
+                                        itemsIndexed(doc.lines) { idx, line ->
+                                            val isActive = idx == playerState.activeLyricIndex
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(if (isActive) palette.accentDim.copy(alpha = 0.45f) else Color.Transparent)
+                                                    .clickable {
+                                                        playbackController.seekTo(line.timeMs)
+                                                        autoScrollEnabled = true
+                                                    }
+                                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                            ) {
+                                                val trans = line.translatedText
+                                                val hasTrans = !trans.isNullOrBlank()
+                                                if (config.lyricsMode != "translated" || !hasTrans) {
+                                                    Text(
+                                                        text = line.text,
+                                                        color = if (isActive) palette.accent else palette.textPrimary,
+                                                        fontSize = config.lyricsFontSizeSp.sp,
+                                                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                                                        lineHeight = (config.lyricsFontSizeSp + 6).sp
+                                                    )
+                                                }
+                                                if (config.lyricsMode != "original" && hasTrans && trans != line.text) {
+                                                    Text(
+                                                        text = trans!!,
+                                                        color = if (isActive) palette.subtitle else palette.textSecondary,
+                                                        fontSize = (config.lyricsFontSizeSp - 1).coerceAtLeast(10).sp,
+                                                        lineHeight = (config.lyricsFontSizeSp + 4).sp
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = !autoScrollEnabled && playerState.activeLyricIndex >= 0,
+                                        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                                        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .padding(bottom = 12.dp)
+                                    ) {
+                                        Surface(
+                                            color = palette.bgElevated.copy(alpha = 0.95f),
+                                            shape = RoundedCornerShape(20.dp),
+                                            border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.55f)),
+                                            shadowElevation = 6.dp,
+                                            modifier = Modifier.clickable {
+                                                autoScrollEnabled = true
+                                                val targetIdx = (playerState.activeLyricIndex - 2).coerceAtLeast(0)
+                                                scope.launch {
+                                                    isProgrammaticScroll = true
+                                                    try {
+                                                        listState.animateScrollToItem(targetIdx)
+                                                    } finally {
+                                                        isProgrammaticScroll = false
+                                                    }
+                                                }
+                                            }
                                         ) {
-                                            val trans = line.translatedText
-                                            val hasTrans = !trans.isNullOrBlank()
-                                            if (config.lyricsMode != "translated" || !hasTrans) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.MyLocation,
+                                                    contentDescription = "Sync Lyrics",
+                                                    tint = palette.accent,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
                                                 Text(
-                                                    text = line.text,
-                                                    color = if (isActive) palette.accent else palette.textPrimary,
-                                                    fontSize = config.lyricsFontSizeSp.sp,
-                                                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                                                    lineHeight = (config.lyricsFontSizeSp + 6).sp
+                                                    text = "Sync Lyrics",
+                                                    color = palette.accent,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold
                                                 )
                                             }
-                                            if (config.lyricsMode != "original" && hasTrans && trans != line.text) {
-                                                Text(
-                                                    text = trans!!,
-                                                    color = if (isActive) palette.subtitle else palette.textSecondary,
-                                                    fontSize = (config.lyricsFontSizeSp - 1).coerceAtLeast(10).sp,
-                                                    lineHeight = (config.lyricsFontSizeSp + 4).sp
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    2 -> {
+                        val queue = playerState.queue
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = "Up Next (${queue.size} tracks)",
+                                color = palette.textSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                            )
+                            if (queue.isEmpty()) {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text("Queue is empty", color = palette.textMuted, fontSize = 14.sp)
+                                }
+                            } else {
+                                Surface(
+                                    color = palette.bgSurface.copy(alpha = 0.72f),
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    LazyColumn(
+                                        contentPadding = PaddingValues(vertical = 4.dp),
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
+                                        itemsIndexed(queue) { idx, qTrack ->
+                                            val isCurrent = idx == playerState.currentIndex
+                                            if (idx > 0) {
+                                                HorizontalDivider(
+                                                    color = palette.border.copy(alpha = 0.35f),
+                                                    thickness = 0.5.dp,
+                                                    modifier = Modifier.padding(horizontal = 14.dp)
                                                 )
+                                            }
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .background(if (isCurrent) palette.accentDim.copy(alpha = 0.35f) else Color.Transparent)
+                                                    .clickable { playbackController.playIndex(idx) }
+                                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = if (isCurrent) "▶" else "${idx + 1}",
+                                                    color = if (isCurrent) palette.accent else palette.textMuted,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                                    modifier = Modifier.width(24.dp)
+                                                )
+                                                Text(
+                                                    text = qTrack.title,
+                                                    color = if (isCurrent) palette.accent else palette.textPrimary,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                if (qTrack.durationSec > 0.0) {
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Text(
+                                                        text = LocalAudioDurationReader.formatDuration(qTrack.durationSec),
+                                                        color = palette.textSecondary,
+                                                        fontSize = 11.sp
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -587,7 +915,15 @@ fun FullPlayerScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(palette.bgSidebar.copy(alpha = 0.92f))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Transparent,
+                                palette.bgSidebar.copy(alpha = 0.90f),
+                                palette.bgSidebar
+                            )
+                        )
+                    )
                     .padding(horizontal = 18.dp, vertical = 12.dp)
             ) {
                 playerState.errorMessage?.takeIf { it.isNotBlank() }?.let { errMsg ->
@@ -663,9 +999,12 @@ fun FullPlayerScreen(
                     IconButton(onClick = { playbackController.previous() }) {
                         Icon(Icons.Default.SkipPrevious, contentDescription = "Previous", tint = palette.textPrimary, modifier = Modifier.size(30.dp))
                     }
-                    IconButton(onClick = { playbackController.seekBySeconds(-config.seekStepSeconds) }) {
-                        Icon(Icons.Default.Replay10, contentDescription = "-10s", tint = palette.textPrimary)
-                    }
+                    SeekStepIconButton(
+                        stepSeconds = config.seekStepSeconds,
+                        isForward = false,
+                        tint = palette.textPrimary,
+                        onClick = { playbackController.seekBySeconds(-config.seekStepSeconds) }
+                    )
                     Surface(
                         color = palette.accent,
                         shape = CircleShape,
@@ -688,9 +1027,12 @@ fun FullPlayerScreen(
                             }
                         }
                     }
-                    IconButton(onClick = { playbackController.seekBySeconds(config.seekStepSeconds) }) {
-                        Icon(Icons.Default.Forward10, contentDescription = "+10s", tint = palette.textPrimary)
-                    }
+                    SeekStepIconButton(
+                        stepSeconds = config.seekStepSeconds,
+                        isForward = true,
+                        tint = palette.textPrimary,
+                        onClick = { playbackController.seekBySeconds(config.seekStepSeconds) }
+                    )
                     IconButton(onClick = { playbackController.next() }) {
                         Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = palette.textPrimary, modifier = Modifier.size(30.dp))
                     }
@@ -703,18 +1045,67 @@ fun FullPlayerScreen(
                     }
                 }
 
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center
                 ) {
-                    Button(
-                        onClick = onOpenFx,
-                        colors = ButtonDefaults.buttonColors(containerColor = palette.bgElevated, contentColor = palette.accent)
+                    val fxActive = playerState.fxState.presetKey != "off" ||
+                        com.omako.asmr.player.OmakoPcmAudioProcessor.requiresFullDspChain(playerState.fxState)
+                    val presetLabel = BuiltInAudioFxPresets.all
+                        .firstOrNull { it.key == playerState.fxState.presetKey }
+                        ?.displayName
+                        ?: if (playerState.fxState.presetKey == "custom") "Custom" else playerState.fxState.presetKey
+
+                    Surface(
+                        color = palette.bgSurface.copy(alpha = 0.85f),
+                        shape = CircleShape,
+                        border = BorderStroke(
+                            1.dp,
+                            if (fxActive) palette.accent.copy(alpha = 0.45f) else palette.border.copy(alpha = 0.55f)
+                        ),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenFx)
                     ) {
-                        Icon(Icons.Default.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Audio FX (${playerState.fxState.presetKey})", fontSize = 12.sp)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.GraphicEq,
+                                contentDescription = null,
+                                tint = if (fxActive) palette.accent else palette.textSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Audio FX",
+                                color = palette.textPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            if (fxActive) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(palette.accent)
+                                )
+                                Text(
+                                    text = presetLabel,
+                                    color = palette.accent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Icon(
+                                Icons.Default.ExpandLess,
+                                contentDescription = null,
+                                tint = palette.textMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -987,4 +1378,129 @@ private fun buildTrackWaveformAmplitudes(seed: Int, count: Int): FloatArray {
         out[i] = (shaped * edgeTaper).coerceIn(0.08f, 0.96f)
     }
     return out
+}
+
+@Composable
+private fun SeekStepIconButton(
+    stepSeconds: Int,
+    isForward: Boolean,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    val label = if (isForward) "+${stepSeconds}s" else "-${stepSeconds}s"
+    val builtInVector = when (stepSeconds) {
+        5 -> if (isForward) Icons.Default.Forward5 else Icons.Default.Replay5
+        10 -> if (isForward) Icons.Default.Forward10 else Icons.Default.Replay10
+        30 -> if (isForward) Icons.Default.Forward30 else Icons.Default.Replay30
+        else -> null
+    }
+
+    IconButton(onClick = onClick) {
+        if (builtInVector != null) {
+            Icon(
+                imageVector = builtInVector,
+                contentDescription = label,
+                tint = tint
+            )
+        } else {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Default.Replay,
+                    contentDescription = label,
+                    tint = tint,
+                    modifier = if (isForward) {
+                        Modifier.graphicsLayer { scaleX = -1f }
+                    } else {
+                        Modifier
+                    }
+                )
+                Text(
+                    text = stepSeconds.toString(),
+                    color = tint,
+                    fontSize = 7.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.offset(y = 1.5.dp)
+                )
+            }
+        }
+    }
+}
+
+private fun extractCoverGradientColors(
+    bitmap: Bitmap,
+    fallbackPrimary: Color,
+    fallbackSecondary: Color
+): Pair<Color, Color> {
+    return runCatching {
+        val soft = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+            bitmap.config == Bitmap.Config.HARDWARE
+        ) {
+            bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        } else {
+            bitmap
+        } ?: return fallbackPrimary to fallbackSecondary
+
+        val scaled = Bitmap.createScaledBitmap(soft, 16, 16, true)
+        if (soft !== bitmap) soft.recycle()
+
+        val hsv = FloatArray(3)
+        data class Candidate(val hue: Float, val sat: Float, val valBri: Float, val score: Float)
+        val candidates = mutableListOf<Candidate>()
+
+        for (y in 0 until scaled.height) {
+            for (x in 0 until scaled.width) {
+                val px = scaled.getPixel(x, y)
+                if (android.graphics.Color.alpha(px) < 128) continue
+                android.graphics.Color.colorToHSV(px, hsv)
+                val sat = hsv[1]
+                val bri = hsv[2]
+                if (bri < 0.08f) continue
+                val score = sat * 1.6f + (1f - abs(bri - 0.55f)) * 0.6f
+                candidates.add(Candidate(hsv[0], sat, bri, score))
+            }
+        }
+        if (scaled !== soft) scaled.recycle()
+
+        if (candidates.isEmpty()) return fallbackPrimary to fallbackSecondary
+        candidates.sortByDescending { it.score }
+
+        val first = candidates.first()
+        val firstColor = Color(
+            android.graphics.Color.HSVToColor(
+                floatArrayOf(
+                    first.hue,
+                    first.sat.coerceIn(0.32f, 0.85f),
+                    first.valBri.coerceIn(0.48f, 0.84f)
+                )
+            )
+        )
+
+        val second = candidates.firstOrNull { cand ->
+            val d = abs(cand.hue - first.hue)
+            val hueDiff = minOf(d, 360f - d)
+            hueDiff >= 28f && cand.sat >= 0.2f
+        }
+        val secondColor = if (second != null) {
+            Color(
+                android.graphics.Color.HSVToColor(
+                    floatArrayOf(
+                        second.hue,
+                        second.sat.coerceIn(0.32f, 0.85f),
+                        second.valBri.coerceIn(0.45f, 0.82f)
+                    )
+                )
+            )
+        } else {
+            Color(
+                android.graphics.Color.HSVToColor(
+                    floatArrayOf(
+                        (first.hue + 40f) % 360f,
+                        first.sat.coerceIn(0.30f, 0.80f),
+                        first.valBri.coerceIn(0.42f, 0.78f)
+                    )
+                )
+            )
+        }
+        firstColor to secondColor
+    }.getOrDefault(fallbackPrimary to fallbackSecondary)
 }

@@ -1,5 +1,11 @@
 package com.omako.asmr.ui.components
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,17 +26,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,9 +46,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -52,7 +62,7 @@ import coil3.compose.AsyncImage
 import com.omako.asmr.core.theme.LocalOmakoPalette
 import com.omako.asmr.domain.model.WorkItem
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun WorkCard(
     work: WorkItem,
@@ -72,65 +82,110 @@ fun WorkCard(
 ) {
     val palette = LocalOmakoPalette.current
     val clipboard = LocalClipboardManager.current
-    var showFullTitlePopup by remember { mutableStateOf(false) }
-    var showMenu by remember { mutableStateOf(false) }
+    var showActionSheet by remember { mutableStateOf(false) }
 
-    if (showFullTitlePopup) {
-        AlertDialog(
-            onDismissRequest = { showFullTitlePopup = false },
-            containerColor = palette.bgElevated,
-            title = {
+    if (showActionSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showActionSheet = false },
+            containerColor = palette.bgElevated
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 Text(
                     text = work.rjCode,
                     color = palette.accent,
-                    fontSize = 14.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold
                 )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = displayTitle,
+                    color = palette.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 21.sp
+                )
+                if (displayTitle != work.title) {
                     Text(
-                        text = displayTitle,
-                        color = palette.textPrimary,
-                        fontSize = 15.sp,
-                        lineHeight = 21.sp
+                        text = work.title,
+                        color = palette.textSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
                     )
-                    if (displayTitle != work.title) {
-                        Text(
-                            text = work.title,
-                            color = palette.textSecondary,
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp
-                        )
-                    }
-                    if (work.circleName.isNotBlank()) {
-                        Text(
-                            text = work.circleName,
-                            color = palette.textMuted,
-                            fontSize = 12.sp
-                        )
+                }
+                if (work.circleName.isNotBlank()) {
+                    Text(
+                        text = work.circleName,
+                        color = palette.textMuted,
+                        fontSize = 12.sp
+                    )
+                }
+
+                Spacer(Modifier.height(6.dp))
+                HorizontalDivider(color = palette.border.copy(alpha = 0.45f))
+                Spacer(Modifier.height(4.dp))
+
+                onPlayAll?.let {
+                    SheetActionRow(Icons.Default.PlayArrow, "Play All", palette.accent) {
+                        showActionSheet = false
+                        it()
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showFullTitlePopup = false }) {
-                    Text("Close", color = palette.accent)
+                if (onDownloadSelect != null) {
+                    SheetActionRow(Icons.Default.Download, "Download...", palette.textPrimary) {
+                        showActionSheet = false
+                        onDownloadSelect()
+                    }
+                } else {
+                    onDownloadAll?.let {
+                        SheetActionRow(Icons.Default.Download, "Download All", palette.textPrimary) {
+                            showActionSheet = false
+                            it()
+                        }
+                    }
+                }
+                onAddToPlaylist?.let {
+                    SheetActionRow(Icons.Default.PlaylistAdd, "Add to Playlist...", palette.textPrimary) {
+                        showActionSheet = false
+                        it()
+                    }
+                }
+                onRemoveFromPlaylist?.let {
+                    SheetActionRow(Icons.Default.Delete, "Remove from Playlist", palette.danger) {
+                        showActionSheet = false
+                        it()
+                    }
+                }
+                if (onFilterByCircle != null && work.circleName.isNotBlank()) {
+                    SheetActionRow(Icons.Default.FilterList, "Filter by Circle (${work.circleName})", palette.textPrimary) {
+                        showActionSheet = false
+                        onFilterByCircle()
+                    }
+                }
+                SheetActionRow(Icons.Default.ContentCopy, "Copy ${work.rjCode}", palette.accent) {
+                    showActionSheet = false
+                    clipboard.setText(AnnotatedString(work.rjCode))
+                    onToast?.invoke("Copied ${work.rjCode}")
                 }
             }
-        )
+        }
     }
 
-    val shape = RoundedCornerShape(12.dp)
+    val coverModel = work.mainCoverUrl.ifBlank { work.samCoverUrl }
     if (!isListMode) {
+        val shape = RoundedCornerShape(14.dp)
         Column(
             modifier = modifier
                 .fillMaxWidth()
                 .clip(shape)
                 .background(palette.bgSurface)
-                .border(1.dp, palette.border, shape)
                 .combinedClickable(
                     onClick = onClick,
-                    onLongClick = { showFullTitlePopup = true }
+                    onLongClick = { showActionSheet = true }
                 )
         ) {
             Box(
@@ -139,8 +194,18 @@ fun WorkCard(
                     .aspectRatio(4f / 3f)
                     .background(palette.bgElevated)
             ) {
+                // Soft ambient cover fill behind Fit image to eliminate empty letterbox bars
                 AsyncImage(
-                    model = work.mainCoverUrl.ifBlank { work.samCoverUrl },
+                    model = coverModel,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .blur(18.dp)
+                        .alpha(0.32f)
+                )
+                AsyncImage(
+                    model = coverModel,
                     contentDescription = displayTitle,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
@@ -151,7 +216,7 @@ fun WorkCard(
                 // Top-left RJ code pill
                 PillBadge(
                     text = work.rjCode,
-                    bg = Color(0xCC050609),
+                    bg = Color(0xB8050609),
                     fg = palette.textPrimary,
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -166,7 +231,7 @@ fun WorkCard(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     if (work.hasSubtitle) {
-                        PillBadge(text = "SUB", bg = Color(0xCC050609), fg = palette.subtitle)
+                        PillBadge(text = "SUB", bg = Color(0xB8050609), fg = palette.subtitle)
                     }
                     if (isSaved) {
                         PillBadge(text = "SAVED", bg = palette.success, fg = palette.bgMain)
@@ -177,7 +242,7 @@ fun WorkCard(
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(6.dp)
+                            .padding(7.dp)
                             .size(32.dp)
                             .clip(CircleShape)
                             .background(Color(0xCC050609))
@@ -195,49 +260,19 @@ fun WorkCard(
                 }
             }
 
-            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)) {
-                Row(verticalAlignment = Alignment.Top) {
-                    Text(
-                        text = displayTitle,
-                        color = palette.textPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        lineHeight = 17.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Box {
-                        IconButton(
-                            onClick = { showMenu = true },
-                            modifier = Modifier.size(24.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.MoreVert,
-                                contentDescription = "More",
-                                tint = palette.textSecondary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        WorkOverflowMenu(
-                            expanded = showMenu,
-                            onDismiss = { showMenu = false },
-                            work = work,
-                            onPlayAll = onPlayAll,
-                            onDownloadAll = onDownloadAll,
-                            onDownloadSelect = onDownloadSelect,
-                            onAddToPlaylist = onAddToPlaylist,
-                            onRemoveFromPlaylist = onRemoveFromPlaylist,
-                            onFilterByCircle = onFilterByCircle,
-                            onCopyRj = {
-                                clipboard.setText(AnnotatedString(work.rjCode))
-                                onToast?.invoke("Copied ${work.rjCode}")
-                            }
-                        )
-                    }
-                }
+            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
+                Text(
+                    text = displayTitle,
+                    color = palette.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    lineHeight = 18.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
 
                 if (work.circleName.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = work.circleName,
                         color = palette.textSecondary,
@@ -247,60 +282,71 @@ fun WorkCard(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(3.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (work.rating > 0.0) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Star,
-                                contentDescription = null,
-                                tint = palette.warning,
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Spacer(modifier = Modifier.width(2.dp))
+                if (work.rating > 0.0 || work.dlCount > 0) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (work.rating > 0.0) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = null,
+                                    tint = palette.warning,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text(
+                                    text = "%.2f".format(work.rating),
+                                    color = palette.textSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                        if (work.dlCount > 0) {
                             Text(
-                                text = "%.2f".format(work.rating),
-                                color = palette.textSecondary,
+                                text = "${work.dlCount} DL",
+                                color = palette.textMuted,
                                 fontSize = 11.sp
                             )
                         }
-                    }
-                    if (work.dlCount > 0) {
-                        Text(
-                            text = "${work.dlCount} DL",
-                            color = palette.textMuted,
-                            fontSize = 11.sp
-                        )
                     }
                 }
             }
         }
     } else {
+        val shape = RoundedCornerShape(12.dp)
         Row(
             modifier = modifier
                 .fillMaxWidth()
                 .clip(shape)
                 .background(palette.bgSurface)
-                .border(1.dp, palette.border, shape)
                 .combinedClickable(
                     onClick = onClick,
-                    onLongClick = { showFullTitlePopup = true }
+                    onLongClick = { showActionSheet = true }
                 )
-                .padding(8.dp),
+                .padding(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
                     .width(112.dp)
                     .height(84.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(palette.bgElevated)
             ) {
                 AsyncImage(
-                    model = work.mainCoverUrl.ifBlank { work.samCoverUrl },
+                    model = coverModel,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .blur(14.dp)
+                        .alpha(0.30f)
+                )
+                AsyncImage(
+                    model = coverModel,
                     contentDescription = displayTitle,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
@@ -309,7 +355,7 @@ fun WorkCard(
                 )
                 PillBadge(
                     text = work.rjCode,
-                    bg = Color(0xCC050609),
+                    bg = Color(0xB8050609),
                     fg = palette.textPrimary,
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -337,18 +383,20 @@ fun WorkCard(
                 }
             }
 
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (work.hasSubtitle) {
-                        PillBadge(text = "SUB", bg = palette.bgElevated, fg = palette.subtitle)
+                if (work.hasSubtitle || isSaved) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (work.hasSubtitle) {
+                            PillBadge(text = "SUB", bg = palette.bgElevated, fg = palette.subtitle)
+                        }
+                        if (isSaved) {
+                            PillBadge(text = "SAVED", bg = palette.success, fg = palette.bgMain)
+                        }
                     }
-                    if (isSaved) {
-                        PillBadge(text = "SAVED", bg = palette.success, fg = palette.bgMain)
-                    }
+                    Spacer(modifier = Modifier.height(4.dp))
                 }
-                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = displayTitle,
                     color = palette.textPrimary,
@@ -358,7 +406,7 @@ fun WorkCard(
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(3.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = listOfNotNull(
                         work.circleName.takeIf { it.isNotBlank() },
@@ -370,32 +418,35 @@ fun WorkCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-
-            Box {
-                IconButton(onClick = { showMenu = true }) {
-                    Icon(
-                        imageVector = Icons.Default.MoreVert,
-                        contentDescription = "More",
-                        tint = palette.textSecondary
-                    )
-                }
-                WorkOverflowMenu(
-                    expanded = showMenu,
-                    onDismiss = { showMenu = false },
-                    work = work,
-                    onPlayAll = onPlayAll,
-                    onDownloadAll = onDownloadAll,
-                    onDownloadSelect = onDownloadSelect,
-                    onAddToPlaylist = onAddToPlaylist,
-                    onRemoveFromPlaylist = onRemoveFromPlaylist,
-                    onFilterByCircle = onFilterByCircle,
-                    onCopyRj = {
-                        clipboard.setText(AnnotatedString(work.rjCode))
-                        onToast?.invoke("Copied ${work.rjCode}")
-                    }
-                )
-            }
         }
+    }
+}
+
+@Composable
+private fun SheetActionRow(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        Text(
+            text = label,
+            color = tint,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -422,115 +473,60 @@ fun PillBadge(
 }
 
 @Composable
-private fun WorkOverflowMenu(
-    expanded: Boolean,
-    onDismiss: () -> Unit,
-    work: WorkItem,
-    onPlayAll: (() -> Unit)?,
-    onDownloadAll: (() -> Unit)?,
-    onDownloadSelect: (() -> Unit)?,
-    onAddToPlaylist: (() -> Unit)?,
-    onRemoveFromPlaylist: (() -> Unit)?,
-    onFilterByCircle: (() -> Unit)?,
-    onCopyRj: () -> Unit
-) {
-    val palette = LocalOmakoPalette.current
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismiss,
-        modifier = Modifier.background(palette.bgElevated)
-    ) {
-        onPlayAll?.let {
-            DropdownMenuItem(
-                text = { Text("Play All", color = palette.textPrimary) },
-                onClick = { onDismiss(); it() }
-            )
-        }
-        if (onDownloadSelect != null) {
-            DropdownMenuItem(
-                text = { Text("Download...", color = palette.textPrimary) },
-                onClick = { onDismiss(); onDownloadSelect() }
-            )
-        } else {
-            onDownloadAll?.let {
-                DropdownMenuItem(
-                    text = { Text("Download All", color = palette.textPrimary) },
-                    onClick = { onDismiss(); it() }
-                )
-            }
-        }
-        onAddToPlaylist?.let {
-            DropdownMenuItem(
-                text = { Text("Add to Playlist...", color = palette.textPrimary) },
-                onClick = { onDismiss(); it() }
-            )
-        }
-        onRemoveFromPlaylist?.let {
-            DropdownMenuItem(
-                text = { Text("Remove from Playlist", color = palette.danger) },
-                onClick = { onDismiss(); it() }
-            )
-        }
-        if (onFilterByCircle != null && work.circleName.isNotBlank()) {
-            DropdownMenuItem(
-                text = { Text("Filter by Circle", color = palette.textPrimary) },
-                onClick = { onDismiss(); onFilterByCircle() }
-            )
-        }
-        DropdownMenuItem(
-            text = { Text("Copy ${work.rjCode}", color = palette.accent) },
-            onClick = { onDismiss(); onCopyRj() }
-        )
-    }
-}
-
-@Composable
 fun WorkSkeletonCard(
     isListMode: Boolean,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalOmakoPalette.current
-    val shape = RoundedCornerShape(12.dp)
+    val pulse by rememberInfiniteTransition(label = "skeletonPulse").animateFloat(
+        initialValue = 0.45f,
+        targetValue = 0.90f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "skeletonAlpha"
+    )
+    val shimmerBlock = palette.bgElevated.copy(alpha = pulse)
+    val shape = RoundedCornerShape(14.dp)
     if (!isListMode) {
         Column(
             modifier = modifier
                 .fillMaxWidth()
                 .clip(shape)
                 .background(palette.bgSurface)
-                .border(1.dp, palette.border, shape)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1.33f)
-                    .background(palette.bgElevated)
+                    .background(shimmerBlock)
             )
-            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(modifier = Modifier.fillMaxWidth(0.9f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(palette.bgElevated))
-                Box(modifier = Modifier.fillMaxWidth(0.6f).height(10.dp).clip(RoundedCornerShape(4.dp)).background(palette.bgElevated))
+            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(modifier = Modifier.fillMaxWidth(0.9f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(shimmerBlock))
+                Box(modifier = Modifier.fillMaxWidth(0.6f).height(10.dp).clip(RoundedCornerShape(4.dp)).background(shimmerBlock))
             }
         }
     } else {
         Row(
             modifier = modifier
                 .fillMaxWidth()
-                .clip(shape)
+                .clip(RoundedCornerShape(12.dp))
                 .background(palette.bgSurface)
-                .border(1.dp, palette.border, shape)
-                .padding(8.dp),
+                .padding(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .width(108.dp)
-                    .height(82.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(palette.bgElevated)
+                    .width(112.dp)
+                    .height(84.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(shimmerBlock)
             )
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(modifier = Modifier.fillMaxWidth(0.85f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(palette.bgElevated))
-                Box(modifier = Modifier.fillMaxWidth(0.55f).height(10.dp).clip(RoundedCornerShape(4.dp)).background(palette.bgElevated))
+                Box(modifier = Modifier.fillMaxWidth(0.85f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(shimmerBlock))
+                Box(modifier = Modifier.fillMaxWidth(0.55f).height(10.dp).clip(RoundedCornerShape(4.dp)).background(shimmerBlock))
             }
         }
     }

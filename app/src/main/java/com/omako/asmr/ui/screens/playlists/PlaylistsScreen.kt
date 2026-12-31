@@ -451,9 +451,8 @@ fun PlaylistsScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(RoundedCornerShape(14.dp))
                                             .background(palette.bgSurface)
-                                            .border(1.dp, palette.border, RoundedCornerShape(10.dp))
                                             .clickable { viewModel.selectPlaylist(pl) }
                                             .padding(14.dp),
                                         verticalAlignment = Alignment.CenterVertically

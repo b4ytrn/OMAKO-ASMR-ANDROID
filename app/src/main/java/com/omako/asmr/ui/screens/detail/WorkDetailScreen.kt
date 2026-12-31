@@ -2,8 +2,8 @@ package com.omako.asmr.ui.screens.detail
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,47 +21,43 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AudioFile
-import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.UnfoldLess
 import androidx.compose.material.icons.filled.UnfoldMore
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -77,10 +73,14 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -577,6 +577,8 @@ fun WorkDetailScreen(
     var descExpanded by remember { mutableStateOf(false) }
     var showDownloadSelect by remember { mutableStateOf(false) }
     var showPlaylistDialog by remember { mutableStateOf(false) }
+    var showMoreActions by remember { mutableStateOf(false) }
+    var showTrackSearch by remember { mutableStateOf(false) }
     val expandedFolders = remember { mutableStateMapOf<String, Boolean>() }
 
     LaunchedEffect(workId, preferOffline) {
@@ -634,404 +636,499 @@ fun WorkDetailScreen(
         )
     }
 
-    Scaffold(
-        containerColor = palette.bgMain,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = state.work?.rjCode ?: "Work Detail",
-                        color = palette.textPrimary,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = palette.textPrimary)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = palette.bgSidebar)
-            )
-        }
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            when {
-                state.isLoading && state.work == null -> {
-                    CircularProgressIndicator(color = palette.accent, modifier = Modifier.align(Alignment.Center))
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.bgMain)
+    ) {
+        when {
+            state.isLoading && state.work == null -> {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.align(Alignment.TopStart).padding(10.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = palette.textPrimary)
                 }
-                state.error != null && state.work == null -> {
-                    Text(
-                        text = state.error ?: "Error",
-                        color = palette.danger,
-                        modifier = Modifier.align(Alignment.Center).padding(20.dp)
+                CircularProgressIndicator(color = palette.accent, modifier = Modifier.align(Alignment.Center))
+            }
+            state.error != null && state.work == null -> {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.align(Alignment.TopStart).padding(10.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = palette.textPrimary)
+                }
+                Text(
+                    text = state.error ?: "Error",
+                    color = palette.danger,
+                    modifier = Modifier.align(Alignment.Center).padding(20.dp)
+                )
+            }
+            state.work != null -> {
+                val work = state.work!!
+                val offlineBundle = bundlesById[work.id]
+                val savedPaths = offlineBundle?.savedRelPaths ?: emptySet()
+                val displayTitle = if (state.translateTitle) {
+                    state.translatedMap[work.title] ?: work.title
+                } else work.title
+
+                val treeRows = remember(state.tree, state.flatMode, state.filterText, expandedFolders.toMap()) {
+                    buildTreeDisplayRows(
+                        nodes = state.tree,
+                        flatMode = state.flatMode,
+                        filterText = state.filterText,
+                        expandedMap = expandedFolders
                     )
                 }
-                state.work != null -> {
-                    val work = state.work!!
-                    val offlineBundle = bundlesById[work.id]
-                    val savedPaths = offlineBundle?.savedRelPaths ?: emptySet()
-                    val displayTitle = if (state.translateTitle) {
-                        state.translatedMap[work.title] ?: work.title
-                    } else work.title
 
-                    val treeRows = remember(state.tree, state.flatMode, state.filterText, expandedFolders.toMap()) {
-                        buildTreeDisplayRows(
-                            nodes = state.tree,
-                            flatMode = state.flatMode,
-                            filterText = state.filterText,
-                            expandedMap = expandedFolders
-                        )
-                    }
+                LazyColumn(
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    // Full-bleed Gradient Hero Header
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(276.dp)
+                                .clickable { viewModel.openCoverLightbox() }
+                        ) {
+                            AsyncImage(
+                                model = work.mainCoverUrl.ifBlank { work.samCoverUrl },
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .blur(26.dp)
+                                    .alpha(0.42f)
+                            )
+                            AsyncImage(
+                                model = work.mainCoverUrl.ifBlank { work.samCoverUrl },
+                                contentDescription = displayTitle,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(top = 12.dp, bottom = 52.dp, start = 20.dp, end = 20.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .then(if (config.blurCovers) Modifier.blur(22.dp) else Modifier)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            0.0f to palette.bgMain.copy(alpha = 0.40f),
+                                            0.45f to palette.bgMain.copy(alpha = 0.15f),
+                                            0.78f to palette.bgMain.copy(alpha = 0.82f),
+                                            1.0f to palette.bgMain
+                                        )
+                                    )
+                            )
 
-                    LazyColumn(
-                        contentPadding = PaddingValues(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        // Cover + Metadata Header
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Box(
+                            // Floating Back + Status Pills
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    .align(Alignment.TopCenter),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    color = palette.bgMain.copy(alpha = 0.58f),
+                                    shape = CircleShape,
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(232.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(palette.bgSurface)
-                                        .border(1.dp, palette.border, RoundedCornerShape(16.dp))
-                                        .clickable { viewModel.openCoverLightbox() }
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .clickable(onClick = onBack)
                                 ) {
-                                    // Ambient blurred hero backdrop behind cover
-                                    AsyncImage(
-                                        model = work.mainCoverUrl.ifBlank { work.samCoverUrl },
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .blur(28.dp)
-                                            .alpha(0.32f)
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(
-                                                Brush.verticalGradient(
-                                                    listOf(
-                                                        palette.bgMain.copy(alpha = 0.2f),
-                                                        palette.bgMain.copy(alpha = 0.72f)
-                                                    )
-                                                )
-                                            )
-                                    )
-                                    AsyncImage(
-                                        model = work.mainCoverUrl.ifBlank { work.samCoverUrl },
-                                        contentDescription = displayTitle,
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(8.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .then(if (config.blurCovers) Modifier.blur(20.dp) else Modifier)
-                                    )
-                                    Row(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(8.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        if (work.hasSubtitle) PillBadge("SUB", palette.bgMain, palette.subtitle)
-                                        if (offlineBundle != null) PillBadge("SAVED", palette.success, palette.bgMain)
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = palette.textPrimary, modifier = Modifier.size(20.dp))
                                     }
                                 }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (work.hasSubtitle) PillBadge("SUB", palette.bgMain.copy(alpha = 0.78f), palette.subtitle)
+                                    if (offlineBundle != null) PillBadge("SAVED", palette.success, palette.bgMain)
+                                }
+                            }
 
+                            // Hero Metadata Overlay
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    AssistChip(
-                                        onClick = {
+                                    Text(
+                                        text = work.rjCode,
+                                        color = palette.accent,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.clickable {
                                             clipboard.setText(AnnotatedString(work.rjCode))
                                             onToast("Copied ${work.rjCode}")
-                                        },
-                                        label = { Text(work.rjCode, color = palette.accent, fontWeight = FontWeight.Bold) },
-                                        leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp), tint = palette.accent) },
-                                        colors = AssistChipDefaults.assistChipColors(containerColor = palette.bgSurface)
+                                        }
                                     )
                                     if (work.rating > 0) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Default.Star, contentDescription = null, tint = palette.warning, modifier = Modifier.size(16.dp))
-                                            Text(" %.2f".format(work.rating), color = palette.textPrimary, fontSize = 13.sp)
+                                            Icon(Icons.Default.Star, contentDescription = null, tint = palette.warning, modifier = Modifier.size(13.dp))
+                                            Text(" %.2f".format(work.rating), color = palette.textPrimary, fontSize = 12.sp)
                                         }
                                     }
                                     if (work.dlCount > 0) {
-                                        Text("${work.dlCount} DL", color = palette.textSecondary, fontSize = 12.sp)
+                                        Text("• ${work.dlCount} DL", color = palette.textSecondary, fontSize = 11.sp)
                                     }
                                     if (work.releaseDate.isNotBlank()) {
-                                        Text(work.releaseDate.take(10), color = palette.textMuted, fontSize = 12.sp)
+                                        Text("• ${work.releaseDate.take(10)}", color = palette.textMuted, fontSize = 11.sp)
                                     }
                                 }
-
                                 Text(
                                     text = displayTitle,
                                     color = palette.textPrimary,
                                     fontSize = 17.sp,
                                     fontWeight = FontWeight.Bold,
-                                    lineHeight = 23.sp
+                                    lineHeight = 22.sp,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-
                                 if (work.circleName.isNotBlank()) {
                                     Text(
-                                        text = "Circle: ${work.circleName}",
+                                        text = work.circleName,
                                         color = palette.accentDuo,
-                                        fontSize = 13.sp,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
                                         modifier = Modifier.clickable { onFilterCatalogByCircle(work.circleName) }
                                     )
                                 }
+                            }
+                        }
+                    }
 
-                                if (work.vas.isNotEmpty()) {
-                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        work.vas.forEach { va ->
-                                            AssistChip(
-                                                onClick = { onFilterCatalogByVa(va.name) },
-                                                label = { Text(va.name, color = palette.textPrimary, fontSize = 12.sp) },
-                                                colors = AssistChipDefaults.assistChipColors(containerColor = palette.bgElevated)
-                                            )
+                    // Single Clean CTA Row + VA/Tags + Description
+                    item {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Button(
+                                    onClick = {
+                                        if (state.audioTracks.isEmpty()) {
+                                            onToast("No audio tracks found")
+                                        } else {
+                                            viewModel.playAll()
+                                            onToast("Playing ${work.rjCode}")
                                         }
-                                    }
-                                }
-
-                                if (work.tags.isNotEmpty()) {
-                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        work.tags.forEach { tag ->
-                                            val tagLabel = tag.localizedName?.takeIf { it.isNotBlank() }
-                                                ?: TagLocalizer.localize(tag.id.toInt(), tag.name)
-                                            AssistChip(
-                                                onClick = { if (tag.id > 0) onFilterCatalogByTag(tag.id) },
-                                                label = { Text(tagLabel, color = palette.textSecondary, fontSize = 11.sp) },
-                                                colors = AssistChipDefaults.assistChipColors(containerColor = palette.bgSurface)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                if (work.description.isNotBlank()) {
-                                    Text(
-                                        text = work.description,
-                                        color = palette.textSecondary,
-                                        fontSize = 12.sp,
-                                        lineHeight = 18.sp,
-                                        maxLines = if (descExpanded) Int.MAX_VALUE else 3,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.clickable { descExpanded = !descExpanded }
-                                    )
-                                }
-
-                                // Action Buttons
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    },
+                                    shape = RoundedCornerShape(24.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.bgMain),
+                                    modifier = Modifier.weight(1f).height(42.dp)
                                 ) {
-                                    Button(
-                                        onClick = {
-                                            if (state.audioTracks.isEmpty()) {
-                                                onToast("No audio tracks found")
-                                            } else {
-                                                viewModel.playAll()
-                                                onToast("Playing ${work.rjCode}")
-                                            }
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = palette.bgMain),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Play All", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                    Button(
-                                        onClick = { showDownloadSelect = true },
-                                        colors = ButtonDefaults.buttonColors(containerColor = palette.bgElevated, contentColor = palette.textPrimary),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Download", fontSize = 12.sp)
-                                    }
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(19.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Play All", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                 }
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = { viewModel.quickAddToSystemPlaylist(isLike = true, onToast = onToast) },
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text("♥ Like", color = palette.accentDuo, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                    OutlinedButton(
-                                        onClick = { viewModel.quickAddToSystemPlaylist(isLike = false, onToast = onToast) },
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text("★ Mark", color = palette.warning, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            viewModel.loadPlaylists(onToast)
-                                            showPlaylistDialog = true
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(Icons.Default.PlaylistAdd, contentDescription = null, modifier = Modifier.size(16.dp), tint = palette.accentDuo)
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Playlist", color = palette.textPrimary, fontSize = 12.sp)
-                                    }
-                                    if (offlineBundle != null) {
-                                        OutlinedButton(
-                                            onClick = {
-                                                val intent = Intent(Intent.ACTION_VIEW).apply {
-                                                    setDataAndType(
-                                                        Uri.parse(
-                                                            if (offlineBundle.folderPathOrUri.startsWith("content://"))
-                                                                offlineBundle.folderPathOrUri
-                                                            else Uri.fromFile(File(offlineBundle.folderPathOrUri)).toString()
-                                                        ),
-                                                        "resource/folder"
-                                                    )
-                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                                }
-                                                runCatching { context.startActivity(intent) }
-                                                    .onFailure { onToast("Folder: ${offlineBundle.folderPathOrUri}") }
-                                            },
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp), tint = palette.success)
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Folder", color = palette.textPrimary, fontSize = 12.sp)
-                                        }
-                                    }
-                                }
-
-                                HorizontalDivider(color = palette.border)
-
-                                // Tree Controls
-                                OutlinedTextField(
-                                    value = state.filterText,
-                                    onValueChange = { viewModel.setFilterText(it) },
-                                    placeholder = { Text("Filter tracks & files...", fontSize = 12.sp) },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
+                                HeroActionIcon(
+                                    icon = Icons.Default.Download,
+                                    contentDescription = "Download",
+                                    tint = palette.textPrimary,
+                                    bg = palette.bgSurface,
+                                    onClick = { showDownloadSelect = true }
+                                )
+                                HeroActionIcon(
+                                    icon = Icons.Default.FavoriteBorder,
+                                    contentDescription = "Like",
+                                    tint = palette.accentDuo,
+                                    bg = palette.bgSurface,
+                                    onClick = { viewModel.quickAddToSystemPlaylist(isLike = true, onToast = onToast) }
+                                )
+                                HeroActionIcon(
+                                    icon = Icons.Default.BookmarkBorder,
+                                    contentDescription = "Mark",
+                                    tint = palette.warning,
+                                    bg = palette.bgSurface,
+                                    onClick = { viewModel.quickAddToSystemPlaylist(isLike = false, onToast = onToast) }
                                 )
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    FilterChip(
-                                        selected = state.flatMode,
-                                        onClick = { viewModel.toggleFlatMode() },
-                                        label = { Text(if (state.flatMode) "Flat" else "Tree", fontSize = 11.sp) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            containerColor = palette.bgSurface,
-                                            selectedContainerColor = palette.accentDim,
-                                            selectedLabelColor = palette.accent
-                                        )
+                                Box {
+                                    HeroActionIcon(
+                                        icon = Icons.Default.MoreVert,
+                                        contentDescription = "More Actions",
+                                        tint = palette.textSecondary,
+                                        bg = palette.bgSurface,
+                                        onClick = { showMoreActions = true }
                                     )
-                                    FilterChip(
-                                        selected = state.translateTree,
-                                        onClick = { viewModel.toggleTranslateTree() },
-                                        label = { Text("Translate Tree", fontSize = 11.sp) },
-                                        leadingIcon = { Icon(Icons.Default.Translate, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            containerColor = palette.bgSurface,
-                                            selectedContainerColor = palette.accentDim,
-                                            selectedLabelColor = palette.accent
+                                    DropdownMenu(
+                                        expanded = showMoreActions,
+                                        onDismissRequest = { showMoreActions = false },
+                                        modifier = Modifier.background(palette.bgElevated)
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Add to Playlist...", color = palette.textPrimary) },
+                                            leadingIcon = { Icon(Icons.Default.PlaylistAdd, contentDescription = null, tint = palette.accentDuo) },
+                                            onClick = {
+                                                showMoreActions = false
+                                                viewModel.loadPlaylists(onToast)
+                                                showPlaylistDialog = true
+                                            }
                                         )
-                                    )
-                                    Spacer(Modifier.weight(1f))
-                                    IconButton(onClick = {
-                                        collectFolderIds(state.tree).forEach { expandedFolders[it] = true }
-                                    }) {
-                                        Icon(Icons.Default.UnfoldMore, contentDescription = "Expand All", tint = palette.textSecondary)
+                                        if (offlineBundle != null) {
+                                            DropdownMenuItem(
+                                                text = { Text("Open Folder", color = palette.textPrimary) },
+                                                leadingIcon = { Icon(Icons.Default.FolderOpen, contentDescription = null, tint = palette.success) },
+                                                onClick = {
+                                                    showMoreActions = false
+                                                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                                                        setDataAndType(
+                                                            Uri.parse(
+                                                                if (offlineBundle.folderPathOrUri.startsWith("content://"))
+                                                                    offlineBundle.folderPathOrUri
+                                                                else Uri.fromFile(File(offlineBundle.folderPathOrUri)).toString()
+                                                            ),
+                                                            "resource/folder"
+                                                        )
+                                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                    }
+                                                    runCatching { context.startActivity(intent) }
+                                                        .onFailure { onToast("Folder: ${offlineBundle.folderPathOrUri}") }
+                                                }
+                                            )
+                                        }
+                                        DropdownMenuItem(
+                                            text = { Text("Copy ${work.rjCode}", color = palette.accent) },
+                                            leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null, tint = palette.accent) },
+                                            onClick = {
+                                                showMoreActions = false
+                                                clipboard.setText(AnnotatedString(work.rjCode))
+                                                onToast("Copied ${work.rjCode}")
+                                            }
+                                        )
                                     }
-                                    IconButton(onClick = {
-                                        collectFolderIds(state.tree).forEach { expandedFolders[it] = false }
-                                    }) {
-                                        Icon(Icons.Default.UnfoldLess, contentDescription = "Collapse All", tint = palette.textSecondary)
+                                }
+                            }
+
+                            if (work.vas.isNotEmpty()) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    work.vas.forEach { va ->
+                                        Surface(
+                                            color = palette.bgElevated,
+                                            shape = RoundedCornerShape(16.dp),
+                                            modifier = Modifier.clip(RoundedCornerShape(16.dp)).clickable { onFilterCatalogByVa(va.name) }
+                                        ) {
+                                            Text(
+                                                text = va.name,
+                                                color = palette.textPrimary,
+                                                fontSize = 11.sp,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (work.tags.isNotEmpty()) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    work.tags.forEach { tag ->
+                                        val tagLabel = tag.localizedName?.takeIf { it.isNotBlank() }
+                                            ?: TagLocalizer.localize(tag.id.toInt(), tag.name)
+                                        Surface(
+                                            color = palette.bgSurface,
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable {
+                                                if (tag.id > 0) onFilterCatalogByTag(tag.id)
+                                            }
+                                        ) {
+                                            Text(
+                                                text = tagLabel,
+                                                color = palette.textSecondary,
+                                                fontSize = 11.sp,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (work.description.isNotBlank()) {
+                                Text(
+                                    text = work.description,
+                                    color = palette.textSecondary,
+                                    fontSize = 12.sp,
+                                    lineHeight = 18.sp,
+                                    maxLines = if (descExpanded) Int.MAX_VALUE else 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.clickable { descExpanded = !descExpanded }
+                                )
+                            }
+
+                            // Section Header + Collapsible Track Search
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Tracks & Files (${state.audioTracks.size})",
+                                    color = palette.textPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Surface(
+                                    color = if (state.flatMode) palette.accentDim else palette.bgSurface,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable { viewModel.toggleFlatMode() }
+                                ) {
+                                    Text(
+                                        text = if (state.flatMode) "Flat" else "Tree",
+                                        color = if (state.flatMode) palette.accent else palette.textSecondary,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                IconButton(onClick = { viewModel.toggleTranslateTree() }, modifier = Modifier.size(30.dp)) {
+                                    Icon(
+                                        Icons.Default.Translate,
+                                        contentDescription = "Translate Tree",
+                                        tint = if (state.translateTree) palette.accent else palette.textSecondary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                                IconButton(onClick = { showTrackSearch = !showTrackSearch }, modifier = Modifier.size(30.dp)) {
+                                    Icon(
+                                        Icons.Default.Search,
+                                        contentDescription = "Filter Tracks",
+                                        tint = if (showTrackSearch || state.filterText.isNotEmpty()) palette.accent else palette.textSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                IconButton(onClick = {
+                                    collectFolderIds(state.tree).forEach { expandedFolders[it] = true }
+                                }, modifier = Modifier.size(30.dp)) {
+                                    Icon(Icons.Default.UnfoldMore, contentDescription = "Expand All", tint = palette.textSecondary, modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(onClick = {
+                                    collectFolderIds(state.tree).forEach { expandedFolders[it] = false }
+                                }, modifier = Modifier.size(30.dp)) {
+                                    Icon(Icons.Default.UnfoldLess, contentDescription = "Collapse All", tint = palette.textSecondary, modifier = Modifier.size(18.dp))
+                                }
+                            }
+
+                            AnimatedVisibility(visible = showTrackSearch || state.filterText.isNotEmpty()) {
+                                Surface(
+                                    color = palette.bgSurface,
+                                    shape = RoundedCornerShape(22.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Default.Search, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                            if (state.filterText.isEmpty()) {
+                                                Text("Filter tracks & files...", color = palette.textMuted, fontSize = 12.sp)
+                                            }
+                                            BasicTextField(
+                                                value = state.filterText,
+                                                onValueChange = { viewModel.setFilterText(it) },
+                                                singleLine = true,
+                                                textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.sp),
+                                                cursorBrush = SolidColor(palette.accent),
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                        if (state.filterText.isNotEmpty()) {
+                                            Icon(
+                                                Icons.Default.Clear,
+                                                contentDescription = "Clear",
+                                                tint = palette.textSecondary,
+                                                modifier = Modifier.size(16.dp).clickable { viewModel.setFilterText("") }
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
+                    }
 
-                        // Scrollable Bounded Folder Tree
-                        item {
-                            Surface(
-                                color = palette.bgSidebar.copy(alpha = 0.65f),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .border(1.dp, palette.border, RoundedCornerShape(12.dp))
-                            ) {
-                                if (treeRows.isEmpty()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 28.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = if (state.filterText.isBlank()) "No files available" else "No matching files",
-                                            color = palette.textMuted,
-                                            fontSize = 13.sp
-                                        )
-                                    }
-                                } else {
-                                    LazyColumn(
-                                        contentPadding = PaddingValues(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 160.dp, max = 420.dp)
-                                    ) {
-                                        items(treeRows, key = { it.first.id }) { (node, depth) ->
-                                            val isExpanded = expandedFolders[node.id] ?: true
-                                            val isSaved = savedPaths.contains(node.relPath) || node.localUri != null
-                                            val nodeDisplayName = if (state.translateTree) {
-                                                state.translatedMap[node.title] ?: node.title
-                                            } else node.title
+                    // Borderless Grouped Track List
+                    item {
+                        Surface(
+                            color = palette.bgSurface,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                        ) {
+                            if (treeRows.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 28.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (state.filterText.isBlank()) "No files available" else "No matching files",
+                                        color = palette.textMuted,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            } else {
+                                LazyColumn(
+                                    contentPadding = PaddingValues(vertical = 4.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 160.dp, max = 460.dp)
+                                ) {
+                                    itemsIndexed(treeRows, key = { _, pair -> pair.first.id }) { idx, (node, depth) ->
+                                        val isExpanded = expandedFolders[node.id] ?: true
+                                        val isSaved = savedPaths.contains(node.relPath) || node.localUri != null
+                                        val nodeDisplayName = if (state.translateTree) {
+                                            state.translatedMap[node.title] ?: node.title
+                                        } else node.title
 
-                                            TrackTreeRow(
-                                                node = node,
-                                                depth = if (state.flatMode) 0 else depth,
-                                                displayName = nodeDisplayName,
-                                                isExpanded = isExpanded,
-                                                isSaved = isSaved,
-                                                showDuration = state.isOfflineView,
-                                                onToggleExpand = { expandedFolders[node.id] = !isExpanded },
-                                                onClick = {
-                                                    when (node.type) {
-                                                        TrackNodeType.FOLDER -> expandedFolders[node.id] = !isExpanded
-                                                        TrackNodeType.AUDIO -> viewModel.playTrack(node)
-                                                        TrackNodeType.IMAGE -> viewModel.openImage(node)
-                                                        TrackNodeType.TEXT -> viewModel.openTextNode(node, context)
-                                                        else -> onToast("Unsupported file type")
-                                                    }
-                                                },
-                                                onPlayNext = { viewModel.playNext(node); onToast("Playing next: ${node.title}") },
-                                                onAddToQueue = { viewModel.addToQueue(node); onToast("Added to queue") },
-                                                onDownload = { viewModel.downloadSingle(node, onToast) }
+                                        if (idx > 0) {
+                                            HorizontalDivider(
+                                                color = palette.border.copy(alpha = 0.35f),
+                                                thickness = 0.5.dp,
+                                                modifier = Modifier.padding(start = (14 + (if (state.flatMode) 0 else depth) * 14).dp, end = 14.dp)
                                             )
                                         }
+
+                                        TrackTreeRow(
+                                            node = node,
+                                            depth = if (state.flatMode) 0 else depth,
+                                            displayName = nodeDisplayName,
+                                            isExpanded = isExpanded,
+                                            isSaved = isSaved,
+                                            showDuration = state.isOfflineView,
+                                            onToggleExpand = { expandedFolders[node.id] = !isExpanded },
+                                            onClick = {
+                                                when (node.type) {
+                                                    TrackNodeType.FOLDER -> expandedFolders[node.id] = !isExpanded
+                                                    TrackNodeType.AUDIO -> viewModel.playTrack(node)
+                                                    TrackNodeType.IMAGE -> viewModel.openImage(node)
+                                                    TrackNodeType.TEXT -> viewModel.openTextNode(node, context)
+                                                    else -> onToast("Unsupported file type")
+                                                }
+                                            },
+                                            onPlayNext = { viewModel.playNext(node); onToast("Playing next: ${node.title}") },
+                                            onAddToQueue = { viewModel.addToQueue(node); onToast("Added to queue") },
+                                            onDownload = { viewModel.downloadSingle(node, onToast) }
+                                        )
                                     }
                                 }
                             }
@@ -1039,6 +1136,28 @@ fun WorkDetailScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HeroActionIcon(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color,
+    bg: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        color = bg,
+        shape = CircleShape,
+        modifier = Modifier
+            .size(42.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(imageVector = icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(19.dp))
         }
     }
 }
@@ -1071,12 +1190,13 @@ private fun TrackTreeRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = (depth * 14).dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(palette.bgSurface)
-            .border(1.dp, palette.border, RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(
+                start = (12 + depth * 14).dp,
+                end = 10.dp,
+                top = 10.dp,
+                bottom = 10.dp
+            ),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (node.type == TrackNodeType.FOLDER) {
@@ -1097,9 +1217,9 @@ private fun TrackTreeRow(
                 TrackNodeType.IMAGE -> palette.success
                 else -> palette.textSecondary
             },
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(19.dp)
         )
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(10.dp))
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -1110,33 +1230,39 @@ private fun TrackTreeRow(
                 overflow = TextOverflow.Ellipsis
             )
             if (node.type != TrackNodeType.FOLDER) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    PillBadge(node.formatBadge, palette.bgElevated, palette.textSecondary)
-                    if (node.hasSubtitle) {
-                        PillBadge("SUB", palette.bgElevated, palette.subtitle)
-                    }
-                    if (isSaved) {
-                        PillBadge("SAVED", palette.success, palette.bgMain)
-                    }
+                val metaParts = buildList {
+                    add(node.formatBadge)
                     if (showDuration && node.type == TrackNodeType.AUDIO && node.durationSec > 0) {
-                        Text(
-                            text = LocalAudioDurationReader.formatDuration(node.durationSec),
-                            color = palette.textSecondary,
-                            fontSize = 11.sp
-                        )
+                        add(LocalAudioDurationReader.formatDuration(node.durationSec))
                     }
                     if (node.sizeBytes > 0) {
-                        Text(
-                            text = formatFileSize(node.sizeBytes),
-                            color = palette.textMuted,
-                            fontSize = 11.sp
-                        )
+                        add(formatFileSize(node.sizeBytes))
+                    }
+                    if (node.hasSubtitle) {
+                        add("SUB")
                     }
                 }
+                if (metaParts.isNotEmpty()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = metaParts.joinToString(" • "),
+                        color = if (node.hasSubtitle) palette.subtitle else palette.textSecondary,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
+        }
+
+        if (isSaved && node.type != TrackNodeType.FOLDER) {
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 6.dp)
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(palette.success)
+            )
         }
 
         if (node.type == TrackNodeType.AUDIO || node.type == TrackNodeType.IMAGE) {

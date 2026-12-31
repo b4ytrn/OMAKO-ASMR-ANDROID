@@ -458,10 +458,9 @@ private fun DownloadTaskRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(palette.bgSurface)
-            .border(1.dp, palette.border, RoundedCornerShape(10.dp))
-            .padding(10.dp)
+            .padding(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {

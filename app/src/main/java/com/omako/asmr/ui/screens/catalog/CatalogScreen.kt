@@ -20,12 +20,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -34,7 +37,6 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Search
@@ -48,27 +50,30 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -120,6 +125,7 @@ data class CatalogUiState(
     val works: List<WorkItem> = emptyList(),
     val translatedTitlesMap: Map<String, String> = emptyMap(),
     val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
     val error: String? = null,
     val playlists: List<PlaylistItem> = emptyList()
 )
@@ -173,7 +179,7 @@ class CatalogViewModel @Inject constructor(
     fun loadWorks(pageOverride: Int? = null) {
         val targetPage = (pageOverride ?: _uiState.value.page).coerceAtLeast(1)
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null, page = targetPage) }
+            _uiState.update { it.copy(isLoading = true, isLoadingMore = false, error = null, page = targetPage) }
             runCatching {
                 catalogRepository.browseWorks(
                     query = _uiState.value.query,
@@ -199,6 +205,41 @@ class CatalogViewModel @Inject constructor(
                 }
             }.onFailure { err ->
                 _uiState.update { it.copy(isLoading = false, error = err.localizedMessage ?: "Failed to load catalog") }
+            }
+        }
+    }
+
+    fun loadNextPage() {
+        val st = _uiState.value
+        if (st.isLoading || st.isLoadingMore || st.page >= st.totalPages) return
+        val nextPage = st.page + 1
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingMore = true) }
+            runCatching {
+                catalogRepository.browseWorks(
+                    query = st.query,
+                    tagId = st.activeTagId,
+                    vaName = st.activeVaName,
+                    order = st.order,
+                    sortDesc = st.sortDesc,
+                    page = nextPage,
+                    subtitledOnly = st.subtitledOnly
+                )
+            }.onSuccess { result ->
+                _uiState.update { cur ->
+                    cur.copy(
+                        works = (cur.works + result.works).distinctBy { it.id },
+                        page = result.currentPage,
+                        totalPages = result.totalPages,
+                        totalCount = result.totalCount,
+                        isLoadingMore = false
+                    )
+                }
+                if (_uiState.value.translateTitles) {
+                    translateLoadedTitles(result.works)
+                }
+            }.onFailure {
+                _uiState.update { it.copy(isLoadingMore = false) }
             }
         }
     }
@@ -437,60 +478,115 @@ fun CatalogScreen(
         )
     }
 
+    LaunchedEffect(viewModel.gridState, viewModel.listState, state.isListMode, state.works.size, state.page, state.totalPages) {
+        snapshotFlow {
+            if (state.isListMode) {
+                val info = viewModel.listState.layoutInfo
+                val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible to info.totalItemsCount
+            } else {
+                val info = viewModel.gridState.layoutInfo
+                val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible to info.totalItemsCount
+            }
+        }.collectLatest { (lastVisible, totalItems) ->
+            if (totalItems > 0 && lastVisible >= totalItems - 4 && state.page < state.totalPages && !state.isLoading && !state.isLoadingMore) {
+                viewModel.loadNextPage()
+            }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.bgMain)
     ) {
-        // Search Bar + Settings
+        // Pill Search Bar + Circular Settings Button
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(modifier = Modifier.weight(1f)) {
-                OutlinedTextField(
-                    value = searchInput,
-                    onValueChange = { searchInput = it },
-                    placeholder = { Text("Search RJ, keyword, \$tag:...\$", color = palette.textMuted, fontSize = 13.sp) },
-                    singleLine = true,
-                    leadingIcon = {
-                        Icon(Icons.Default.Search, contentDescription = null, tint = palette.textSecondary)
-                    },
-                    trailingIcon = {
-                        Row {
-                            if (config.searchHistory.isNotEmpty()) {
-                                IconButton(onClick = { showHistoryMenu = true }) {
-                                    Icon(Icons.Default.History, contentDescription = "History", tint = palette.textSecondary)
-                                }
+                Surface(
+                    color = palette.bgSurface,
+                    shape = RoundedCornerShape(26.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Default.Search,
+                            contentDescription = null,
+                            tint = palette.textMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            if (searchInput.isEmpty()) {
+                                Text(
+                                    text = "Search RJ, keyword, \$tag:...\$",
+                                    color = palette.textMuted,
+                                    fontSize = 13.sp,
+                                    maxLines = 1
+                                )
                             }
-                            if (searchInput.isNotEmpty() || state.activeTagId != null || state.activeVaName != null) {
-                                IconButton(onClick = {
-                                    searchInput = ""
-                                    viewModel.clearFilters()
-                                }) {
-                                    Icon(Icons.Default.Clear, contentDescription = "Clear", tint = palette.textSecondary)
-                                }
+                            BasicTextField(
+                                value = searchInput,
+                                onValueChange = { searchInput = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = palette.textPrimary, fontSize = 13.sp),
+                                cursorBrush = SolidColor(palette.accent),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = {
+                                    keyboard?.hide()
+                                    viewModel.submitSearch(searchInput)
+                                }),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        if (config.searchHistory.isNotEmpty()) {
+                            IconButton(
+                                onClick = { showHistoryMenu = true },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Default.History, contentDescription = "History", tint = palette.textSecondary, modifier = Modifier.size(17.dp))
                             }
                         }
-                    },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = {
-                        keyboard?.hide()
-                        viewModel.submitSearch(searchInput)
-                    }),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = palette.accent,
-                        unfocusedBorderColor = palette.border,
-                        focusedContainerColor = palette.bgSurface,
-                        unfocusedContainerColor = palette.bgSurface,
-                        focusedTextColor = palette.textPrimary,
-                        unfocusedTextColor = palette.textPrimary
-                    ),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                        if (searchInput.isNotEmpty() || state.activeTagId != null || state.activeVaName != null) {
+                            IconButton(
+                                onClick = {
+                                    searchInput = ""
+                                    viewModel.clearFilters()
+                                },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Default.Clear, contentDescription = "Clear", tint = palette.textSecondary, modifier = Modifier.size(17.dp))
+                            }
+                        }
+                        Surface(
+                            color = palette.bgElevated,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { showMultiTagSheet = true }
+                        ) {
+                            Text(
+                                text = "Tags",
+                                color = palette.accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
 
                 DropdownMenu(
                     expanded = showHistoryMenu,
@@ -510,106 +606,96 @@ fun CatalogScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.width(6.dp))
-            IconButton(onClick = onOpenSettings) {
-                Icon(Icons.Default.Settings, contentDescription = "Settings", tint = palette.textPrimary)
+            Surface(
+                color = palette.bgSurface,
+                shape = CircleShape,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onOpenSettings)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Settings, contentDescription = "Settings", tint = palette.textPrimary, modifier = Modifier.size(20.dp))
+                }
             }
         }
 
-        // Filter & Sort Chips Row
+        // Clean Borderless Filter Pills Row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 12.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            FilterChip(
-                selected = false,
-                onClick = { showMultiTagSheet = true },
-                label = { Text("Tags", fontSize = 12.sp) },
-                leadingIcon = { Icon(Icons.Default.FilterList, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = palette.bgSurface,
-                    labelColor = palette.textPrimary
-                )
-            )
-
-            Box {
-                FilterChip(
-                    selected = true,
-                    onClick = { showSortMenu = true },
-                    label = { Text(state.order.label, fontSize = 12.sp) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = palette.bgElevated,
-                        selectedLabelColor = palette.accent
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box {
+                    CatalogPillButton(
+                        text = state.order.label,
+                        selected = true,
+                        onClick = { showSortMenu = true },
+                        selectedBg = palette.bgElevated,
+                        selectedFg = palette.accent
                     )
-                )
-                DropdownMenu(
-                    expanded = showSortMenu,
-                    onDismissRequest = { showSortMenu = false },
-                    modifier = Modifier.background(palette.bgElevated)
-                ) {
-                    CatalogOrder.entries.forEach { ord ->
-                        DropdownMenuItem(
-                            text = { Text(ord.label, color = palette.textPrimary) },
-                            onClick = {
-                                showSortMenu = false
-                                viewModel.setOrder(ord)
-                            }
-                        )
+                    DropdownMenu(
+                        expanded = showSortMenu,
+                        onDismissRequest = { showSortMenu = false },
+                        modifier = Modifier.background(palette.bgElevated)
+                    ) {
+                        CatalogOrder.entries.forEach { ord ->
+                            DropdownMenuItem(
+                                text = { Text(ord.label, color = palette.textPrimary) },
+                                onClick = {
+                                    showSortMenu = false
+                                    viewModel.setOrder(ord)
+                                }
+                            )
+                        }
                     }
                 }
+
+                CatalogPillButton(
+                    text = if (state.sortDesc) "Desc" else "Asc",
+                    selected = true,
+                    icon = if (state.sortDesc) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward,
+                    onClick = { viewModel.toggleSortDirection() },
+                    selectedBg = palette.bgElevated,
+                    selectedFg = palette.textPrimary
+                )
+
+                CatalogPillButton(
+                    text = "Subtitled",
+                    selected = state.subtitledOnly,
+                    onClick = { viewModel.toggleSubtitledOnly() },
+                    selectedBg = palette.accentDim,
+                    selectedFg = palette.accent
+                )
+
+                CatalogPillButton(
+                    text = "Translate",
+                    selected = state.translateTitles,
+                    icon = Icons.Default.Translate,
+                    onClick = { viewModel.toggleTranslateTitles() },
+                    selectedBg = palette.accentDim,
+                    selectedFg = palette.accent
+                )
             }
 
-            FilterChip(
-                selected = true,
-                onClick = { viewModel.toggleSortDirection() },
-                label = { Text(if (state.sortDesc) "Desc" else "Asc", fontSize = 12.sp) },
-                leadingIcon = {
-                    Icon(
-                        if (state.sortDesc) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp)
-                    )
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = palette.bgElevated,
-                    selectedLabelColor = palette.textPrimary
-                )
-            )
-
-            FilterChip(
-                selected = state.subtitledOnly,
-                onClick = { viewModel.toggleSubtitledOnly() },
-                label = { Text("Subtitled", fontSize = 12.sp) },
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = palette.bgSurface,
-                    labelColor = palette.textSecondary,
-                    selectedContainerColor = palette.accentDim,
-                    selectedLabelColor = palette.accent
-                )
-            )
-
-            FilterChip(
-                selected = state.translateTitles,
-                onClick = { viewModel.toggleTranslateTitles() },
-                label = { Text("Translate", fontSize = 12.sp) },
-                leadingIcon = { Icon(Icons.Default.Translate, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = palette.bgSurface,
-                    labelColor = palette.textSecondary,
-                    selectedContainerColor = palette.accentDim,
-                    selectedLabelColor = palette.accent
-                )
-            )
-
-            IconButton(onClick = { viewModel.toggleGridListMode() }) {
+            Spacer(Modifier.width(6.dp))
+            IconButton(
+                onClick = { viewModel.toggleGridListMode() },
+                modifier = Modifier.size(34.dp)
+            ) {
                 Icon(
                     imageVector = if (state.isListMode) Icons.Default.GridView else Icons.AutoMirrored.Filled.ViewList,
                     contentDescription = "Toggle Grid/List",
-                    tint = palette.accent
+                    tint = palette.accent,
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
@@ -634,185 +720,237 @@ fun CatalogScreen(
             }
         }
 
-        // Body with PullToRefresh + Lightweight Skeletons
-        PullToRefreshBox(
-            isRefreshing = state.isLoading && state.works.isNotEmpty(),
-            onRefresh = { viewModel.loadWorks() },
-            modifier = Modifier.weight(1f).fillMaxWidth()
-        ) {
-            when {
-                state.isLoading && state.works.isEmpty() -> {
-                    if (!state.isListMode) {
+        // Body with PullToRefresh + Infinite Scroll + Floating Page Pill
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            PullToRefreshBox(
+                isRefreshing = state.isLoading && state.works.isNotEmpty(),
+                onRefresh = { viewModel.loadWorks(1) },
+                modifier = Modifier.fillMaxSize()
+            ) {
+                when {
+                    state.isLoading && state.works.isEmpty() -> {
+                        if (!state.isListMode) {
+                            LazyVerticalGrid(
+                                columns = GridCells.Adaptive(minSize = 160.dp),
+                                contentPadding = PaddingValues(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(6) { WorkSkeletonCard(isListMode = false) }
+                            }
+                        } else {
+                            LazyColumn(
+                                contentPadding = PaddingValues(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(6) { WorkSkeletonCard(isListMode = true) }
+                            }
+                        }
+                    }
+                    state.error != null && state.works.isEmpty() -> {
+                        EmptyStateView(
+                            icon = Icons.Default.CloudOff,
+                            title = "Failed to load catalog",
+                            subtitle = state.error,
+                            actionLabel = "Retry",
+                            onAction = { viewModel.loadWorks(1) },
+                            isError = true
+                        )
+                    }
+                    state.works.isEmpty() -> {
+                        EmptyStateView(
+                            icon = Icons.Default.SearchOff,
+                            title = "No works found",
+                            subtitle = if (state.query.isNotBlank() || state.activeTagId != null || state.activeVaName != null) {
+                                "Try adjusting your search or clearing active filters."
+                            } else {
+                                "Pull down to refresh or check server settings."
+                            },
+                            actionLabel = if (state.query.isNotBlank() || state.activeTagId != null || state.activeVaName != null) {
+                                "Clear Filters"
+                            } else {
+                                "Refresh"
+                            },
+                            onAction = {
+                                if (state.query.isNotBlank() || state.activeTagId != null || state.activeVaName != null) {
+                                    searchInput = ""
+                                    viewModel.clearFilters()
+                                } else {
+                                    viewModel.loadWorks(1)
+                                }
+                            }
+                        )
+                    }
+                    !state.isListMode -> {
                         LazyVerticalGrid(
+                            state = viewModel.gridState,
                             columns = GridCells.Adaptive(minSize = 160.dp),
-                            contentPadding = PaddingValues(12.dp),
+                            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 56.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(state.works, key = { it.id }) { work ->
+                                val titleToShow = if (state.translateTitles) {
+                                    state.translatedTitlesMap[work.title] ?: work.title
+                                } else work.title
+
+                                WorkCard(
+                                    work = work,
+                                    isSaved = savedIds.contains(work.id),
+                                    blurCovers = config.blurCovers,
+                                    displayTitle = titleToShow,
+                                    isListMode = false,
+                                    onClick = { onOpenWork(work.id, false) },
+                                    onPlayAll = { viewModel.playWorkAll(work, onToast) },
+                                    onDownloadSelect = {
+                                        viewModel.loadWorkTreeForSelect(
+                                            work,
+                                            onLoaded = { w, tree -> downloadSelectTarget = w to tree },
+                                            onToast = onToast
+                                        )
+                                    },
+                                    onAddToPlaylist = {
+                                        viewModel.loadPlaylistsForPicker(onToast)
+                                        playlistTargetWork = work
+                                    },
+                                    onFilterByCircle = {
+                                        searchInput = "\$circle:${work.circleName}\$"
+                                        viewModel.filterByCircle(work.circleName)
+                                    },
+                                    onToast = onToast
+                                )
+                            }
+                            if (state.isLoadingMore) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CircularProgressIndicator(color = palette.accent, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        LazyColumn(
+                            state = viewModel.listState,
+                            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 56.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(6) { WorkSkeletonCard(isListMode = false) }
-                        }
-                    } else {
-                        LazyColumn(
-                            contentPadding = PaddingValues(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            items(6) { WorkSkeletonCard(isListMode = true) }
-                        }
-                    }
-                }
-                state.error != null && state.works.isEmpty() -> {
-                    EmptyStateView(
-                        icon = Icons.Default.CloudOff,
-                        title = "Failed to load catalog",
-                        subtitle = state.error,
-                        actionLabel = "Retry",
-                        onAction = { viewModel.loadWorks() },
-                        isError = true
-                    )
-                }
-                state.works.isEmpty() -> {
-                    EmptyStateView(
-                        icon = Icons.Default.SearchOff,
-                        title = "No works found",
-                        subtitle = if (state.query.isNotBlank() || state.activeTagId != null || state.activeVaName != null) {
-                            "Try adjusting your search or clearing active filters."
-                        } else {
-                            "Pull down to refresh or check server settings."
-                        },
-                        actionLabel = if (state.query.isNotBlank() || state.activeTagId != null || state.activeVaName != null) {
-                            "Clear Filters"
-                        } else {
-                            "Refresh"
-                        },
-                        onAction = {
-                            if (state.query.isNotBlank() || state.activeTagId != null || state.activeVaName != null) {
-                                searchInput = ""
-                                viewModel.clearFilters()
-                            } else {
-                                viewModel.loadWorks()
+                            items(state.works, key = { it.id }) { work ->
+                                val titleToShow = if (state.translateTitles) {
+                                    state.translatedTitlesMap[work.title] ?: work.title
+                                } else work.title
+
+                                WorkCard(
+                                    work = work,
+                                    isSaved = savedIds.contains(work.id),
+                                    blurCovers = config.blurCovers,
+                                    displayTitle = titleToShow,
+                                    isListMode = true,
+                                    onClick = { onOpenWork(work.id, false) },
+                                    onPlayAll = { viewModel.playWorkAll(work, onToast) },
+                                    onDownloadSelect = {
+                                        viewModel.loadWorkTreeForSelect(
+                                            work,
+                                            onLoaded = { w, tree -> downloadSelectTarget = w to tree },
+                                            onToast = onToast
+                                        )
+                                    },
+                                    onAddToPlaylist = {
+                                        viewModel.loadPlaylistsForPicker(onToast)
+                                        playlistTargetWork = work
+                                    },
+                                    onFilterByCircle = {
+                                        searchInput = "\$circle:${work.circleName}\$"
+                                        viewModel.filterByCircle(work.circleName)
+                                    },
+                                    onToast = onToast
+                                )
+                            }
+                            if (state.isLoadingMore) {
+                                item {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CircularProgressIndicator(color = palette.accent, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                                    }
+                                }
                             }
                         }
+                    }
+                }
+            }
+
+            if (state.works.isNotEmpty()) {
+                Surface(
+                    color = palette.bgElevated.copy(alpha = 0.92f),
+                    shape = RoundedCornerShape(20.dp),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 10.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable { showJumpDialog = true }
+                ) {
+                    Text(
+                        text = "Page ${state.page} / ${state.totalPages} • ${state.totalCount}",
+                        color = palette.textSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                     )
                 }
-                !state.isListMode -> {
-                    LazyVerticalGrid(
-                        state = viewModel.gridState,
-                        columns = GridCells.Adaptive(minSize = 160.dp),
-                        contentPadding = PaddingValues(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(state.works, key = { it.id }) { work ->
-                            val titleToShow = if (state.translateTitles) {
-                                state.translatedTitlesMap[work.title] ?: work.title
-                            } else work.title
-
-                            WorkCard(
-                                work = work,
-                                isSaved = savedIds.contains(work.id),
-                                blurCovers = config.blurCovers,
-                                displayTitle = titleToShow,
-                                isListMode = false,
-                                onClick = { onOpenWork(work.id, false) },
-                                onPlayAll = { viewModel.playWorkAll(work, onToast) },
-                                onDownloadSelect = {
-                                    viewModel.loadWorkTreeForSelect(
-                                        work,
-                                        onLoaded = { w, tree -> downloadSelectTarget = w to tree },
-                                        onToast = onToast
-                                    )
-                                },
-                                onAddToPlaylist = {
-                                    viewModel.loadPlaylistsForPicker(onToast)
-                                    playlistTargetWork = work
-                                },
-                                onFilterByCircle = {
-                                    searchInput = "\$circle:${work.circleName}\$"
-                                    viewModel.filterByCircle(work.circleName)
-                                },
-                                onToast = onToast
-                            )
-                        }
-                    }
-                }
-                else -> {
-                    LazyColumn(
-                        state = viewModel.listState,
-                        contentPadding = PaddingValues(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(state.works, key = { it.id }) { work ->
-                            val titleToShow = if (state.translateTitles) {
-                                state.translatedTitlesMap[work.title] ?: work.title
-                            } else work.title
-
-                            WorkCard(
-                                work = work,
-                                isSaved = savedIds.contains(work.id),
-                                blurCovers = config.blurCovers,
-                                displayTitle = titleToShow,
-                                isListMode = true,
-                                onClick = { onOpenWork(work.id, false) },
-                                onPlayAll = { viewModel.playWorkAll(work, onToast) },
-                                onDownloadSelect = {
-                                    viewModel.loadWorkTreeForSelect(
-                                        work,
-                                        onLoaded = { w, tree -> downloadSelectTarget = w to tree },
-                                        onToast = onToast
-                                    )
-                                },
-                                onAddToPlaylist = {
-                                    viewModel.loadPlaylistsForPicker(onToast)
-                                    playlistTargetWork = work
-                                },
-                                onFilterByCircle = {
-                                    searchInput = "\$circle:${work.circleName}\$"
-                                    viewModel.filterByCircle(work.circleName)
-                                },
-                                onToast = onToast
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Pagination Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(palette.bgSidebar)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TextButton(
-                onClick = { if (state.page > 1) viewModel.loadWorks(state.page - 1) },
-                enabled = state.page > 1 && !state.isLoading
-            ) {
-                Text("Prev", color = if (state.page > 1) palette.accent else palette.textMuted)
-            }
-
-            Text(
-                text = "Page ${state.page} / ${state.totalPages} (${state.totalCount})",
-                color = palette.textPrimary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.clickable { showJumpDialog = true }
-            )
-
-            TextButton(
-                onClick = { if (state.page < state.totalPages) viewModel.loadWorks(state.page + 1) },
-                enabled = state.page < state.totalPages && !state.isLoading
-            ) {
-                Text("Next", color = if (state.page < state.totalPages) palette.accent else palette.textMuted)
             }
         }
     }
+}
+
+@Composable
+private fun CatalogPillButton(
+    text: String,
+    selected: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    selectedBg: Color,
+    selectedFg: Color,
+    onClick: () -> Unit
+) {
+    val palette = LocalOmakoPalette.current
+    Surface(
+        color = if (selected) selectedBg else palette.bgSurface,
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (selected) selectedFg else palette.textSecondary,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+            Text(
+                text = text,
+                color = if (selected) selectedFg else palette.textSecondary,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+            )
+        }
+    }
+}
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

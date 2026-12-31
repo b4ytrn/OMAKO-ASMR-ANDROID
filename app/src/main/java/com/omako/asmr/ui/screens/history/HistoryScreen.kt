@@ -233,11 +233,10 @@ fun HistoryScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(palette.bgSurface)
-                            .border(1.dp, palette.border, RoundedCornerShape(10.dp))
                             .clickable { viewModel.resumeWork(item, fromStart = false, onToast = onToast) }
-                            .padding(8.dp),
+                            .padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         AsyncImage(

@@ -55,6 +55,8 @@ class PlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var isFloatingBound = false
+    @Volatile
+    private var currentSeekStepSec = 10
 
     private val floatingConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) = Unit
@@ -118,9 +120,10 @@ class PlaybackService : MediaSessionService() {
                     customCommand: SessionCommand,
                     args: Bundle
                 ): ListenableFuture<SessionResult> {
+                    val step = currentSeekStepSec.coerceIn(5, 60)
                     when (customCommand.customAction) {
-                        ACTION_REWIND_10 -> playbackController.seekBySeconds(-10)
-                        ACTION_FORWARD_10 -> playbackController.seekBySeconds(10)
+                        ACTION_REWIND_10 -> playbackController.seekBySeconds(-step)
+                        ACTION_FORWARD_10 -> playbackController.seekBySeconds(step)
                     }
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
@@ -129,6 +132,26 @@ class PlaybackService : MediaSessionService() {
             .also { session ->
                 session.setCustomLayout(listOf(rewindBtn, forwardBtn))
             }
+
+        serviceScope.launch {
+            configRepository.configFlow
+                .map { it.seekStepSeconds.coerceIn(5, 60) }
+                .distinctUntilChanged()
+                .collectLatest { step ->
+                    currentSeekStepSec = step
+                    val updatedRewind = CommandButton.Builder()
+                        .setDisplayName("-${step}s")
+                        .setIconResId(android.R.drawable.ic_media_rew)
+                        .setSessionCommand(rewindCmd)
+                        .build()
+                    val updatedForward = CommandButton.Builder()
+                        .setDisplayName("+${step}s")
+                        .setIconResId(android.R.drawable.ic_media_ff)
+                        .setSessionCommand(forwardCmd)
+                        .build()
+                    mediaSession?.setCustomLayout(listOf(updatedRewind, updatedForward))
+                }
+        }
 
         serviceScope.launch {
             var lastSyncKey = ""

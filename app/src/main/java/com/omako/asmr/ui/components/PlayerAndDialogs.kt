@@ -1,11 +1,16 @@
 package com.omako.asmr.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -85,10 +90,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -109,6 +117,7 @@ import com.omako.asmr.domain.model.TrackNodeType
 import com.omako.asmr.domain.model.WorkItem
 import com.omako.asmr.domain.model.WorkTrackNode
 import com.omako.asmr.player.PlayerUiState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -1015,24 +1024,57 @@ fun AddToPlaylistDialog(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PinLockOverlay(
     onVerifyPin: suspend (String) -> Boolean,
     onUnlocked: () -> Unit
 ) {
     val palette = LocalOmakoPalette.current
+    val haptic = LocalHapticFeedback.current
     var pin by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var failedAttempts by remember { mutableIntStateOf(0) }
+    var cooldownSec by remember { mutableIntStateOf(0) }
+    val shakeOffset = remember { Animatable(0f) }
 
-    androidx.compose.runtime.LaunchedEffect(pin) {
+    LaunchedEffect(cooldownSec) {
+        if (cooldownSec > 0) {
+            delay(1000L)
+            cooldownSec--
+            if (cooldownSec == 0) {
+                errorMsg = null
+            }
+        }
+    }
+
+    LaunchedEffect(pin) {
         if (pin.length == 4) {
+            delay(110L)
             val ok = onVerifyPin(pin)
             if (ok) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 pin = ""
                 errorMsg = null
+                failedAttempts = 0
+                cooldownSec = 0
                 onUnlocked()
             } else {
-                errorMsg = "Incorrect PIN. Try again."
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                failedAttempts++
+                if (failedAttempts >= 5 && failedAttempts % 5 == 0) {
+                    cooldownSec = 15
+                    errorMsg = "Too many attempts. Wait 15s"
+                } else {
+                    errorMsg = if (failedAttempts > 1) {
+                        "Incorrect PIN ($failedAttempts×)"
+                    } else {
+                        "Incorrect PIN. Try again."
+                    }
+                }
+                for (target in listOf(-24f, 24f, -16f, 16f, -8f, 0f)) {
+                    shakeOffset.animateTo(target, animationSpec = tween(42))
+                }
                 pin = ""
             }
         }
@@ -1041,149 +1083,187 @@ fun PinLockOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                androidx.compose.ui.graphics.Brush.verticalGradient(
-                    listOf(palette.bgSidebar, palette.bgMain)
-                )
-            )
+            .background(palette.bgMain)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
-            ) {},
-        contentAlignment = Alignment.Center
+            ) {}
     ) {
+        // Soft ambient top glow matching theme accent
+        val glowColor = if (errorMsg != null || cooldownSec > 0) palette.danger else palette.accent
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(glowColor.copy(alpha = 0.22f), Color.Transparent),
+                    center = Offset(size.width * 0.35f, size.height * 0.16f),
+                    radius = size.width * 0.8f
+                )
+            )
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(palette.accentDuo.copy(alpha = 0.14f), Color.Transparent),
+                    center = Offset(size.width * 0.72f, size.height * 0.24f),
+                    radius = size.width * 0.75f
+                )
+            )
+        }
+
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 28.dp, vertical = 24.dp)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 28.dp, vertical = 32.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(72.dp)
-                    .clip(CircleShape)
-                    .background(palette.accent.copy(alpha = 0.14f))
-                    .border(1.5.dp, palette.accent.copy(alpha = 0.45f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Default.Lock,
-                    contentDescription = null,
-                    tint = palette.accent,
-                    modifier = Modifier.size(32.dp)
-                )
-            }
+            Spacer(modifier = Modifier.height(12.dp))
 
+            // Top Branding + Animated Dots
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Text(
-                    "OMAKO ASMR",
-                    color = palette.textPrimary,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = errorMsg ?: "Enter your 4-digit PIN to unlock",
-                    color = if (errorMsg != null) palette.danger else palette.textSecondary,
-                    fontSize = 13.sp
-                )
-            }
+                Surface(
+                    color = palette.bgSurface,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.size(62.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = if (errorMsg != null || cooldownSec > 0) palette.danger else palette.accent,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.padding(vertical = 8.dp)
-            ) {
-                repeat(4) { idx ->
-                    val filled = idx < pin.length
-                    val dotColor = when {
-                        errorMsg != null -> palette.danger
-                        filled -> palette.accent
-                        else -> palette.bgElevated
-                    }
-                    val dotBorder = when {
-                        errorMsg != null -> palette.danger
-                        filled -> palette.accent
-                        else -> palette.border
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(if (filled) 18.dp else 15.dp)
-                            .clip(CircleShape)
-                            .background(dotColor)
-                            .border(1.5.dp, dotBorder, CircleShape)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = "OMAKO ASMR",
+                        color = palette.textPrimary,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
                     )
+                    Text(
+                        text = when {
+                            cooldownSec > 0 -> "Wait ${cooldownSec}s before trying again"
+                            errorMsg != null -> errorMsg!!
+                            else -> "Enter 4-digit PIN to unlock"
+                        },
+                        color = if (errorMsg != null || cooldownSec > 0) palette.danger else palette.textSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    modifier = Modifier
+                        .padding(vertical = 8.dp)
+                        .graphicsLayer { translationX = shakeOffset.value }
+                ) {
+                    repeat(4) { idx ->
+                        val filled = idx < pin.length
+                        val isError = errorMsg != null || cooldownSec > 0
+                        val dotScale by animateFloatAsState(
+                            targetValue = if (filled) 1.22f else 1.0f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMedium
+                            ),
+                            label = "pinDotScale$idx"
+                        )
+                        val dotColor = when {
+                            isError -> palette.danger
+                            filled -> palette.accent
+                            else -> Color.Transparent
+                        }
+                        val dotBorder = when {
+                            isError -> palette.danger
+                            filled -> palette.accent
+                            else -> palette.textMuted.copy(alpha = 0.5f)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(14.dp)
+                                .graphicsLayer {
+                                    scaleX = dotScale
+                                    scaleY = dotScale
+                                }
+                                .clip(CircleShape)
+                                .background(dotColor)
+                                .border(2.dp, dotBorder, CircleShape)
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
-            val keySubLabels = remember {
-                mapOf(
-                    "2" to "ABC", "3" to "DEF",
-                    "4" to "GHI", "5" to "JKL", "6" to "MNO",
-                    "7" to "PQRS", "8" to "TUV", "9" to "WXYZ"
-                )
-            }
+            // Ergonomic Borderless Keypad (no T9 clutter)
             val rows = listOf(
                 listOf("1", "2", "3"),
                 listOf("4", "5", "6"),
                 listOf("7", "8", "9"),
                 listOf("", "0", "DEL")
             )
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.padding(bottom = 8.dp)
+            ) {
                 rows.forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                         row.forEach { key ->
                             if (key.isEmpty()) {
                                 Spacer(modifier = Modifier.size(72.dp))
                             } else {
+                                val isDel = key == "DEL"
+                                val enabled = cooldownSec == 0
                                 Surface(
-                                    color = if (key == "DEL") Color.Transparent else palette.bgSurface.copy(alpha = 0.92f),
+                                    color = if (isDel) Color.Transparent else palette.bgSurface.copy(alpha = if (enabled) 0.94f else 0.45f),
                                     shape = CircleShape,
                                     modifier = Modifier
                                         .size(72.dp)
-                                        .then(
-                                            if (key == "DEL") Modifier
-                                            else Modifier.border(1.dp, palette.border, CircleShape)
-                                        )
                                         .clip(CircleShape)
-                                        .clickable {
-                                            errorMsg = null
-                                            if (key == "DEL") {
-                                                if (pin.isNotEmpty()) pin = pin.dropLast(1)
-                                            } else if (pin.length < 4) {
-                                                pin += key
-                                            }
-                                        }
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        if (key == "DEL") {
-                                            Icon(
-                                                Icons.AutoMirrored.Filled.Backspace,
-                                                contentDescription = "Delete",
-                                                tint = palette.textSecondary,
-                                                modifier = Modifier.size(24.dp)
-                                            )
-                                        } else {
-                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                Text(
-                                                    text = key,
-                                                    color = palette.textPrimary,
-                                                    fontSize = 23.sp,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
-                                                keySubLabels[key]?.let { sub ->
-                                                    Text(
-                                                        text = sub,
-                                                        color = palette.textMuted,
-                                                        fontSize = 9.sp,
-                                                        letterSpacing = 1.sp
-                                                    )
+                                        .combinedClickable(
+                                            enabled = enabled,
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                errorMsg = null
+                                                if (isDel) {
+                                                    if (pin.isNotEmpty()) pin = pin.dropLast(1)
+                                                } else if (pin.length < 4) {
+                                                    pin += key
+                                                }
+                                            },
+                                            onLongClick = {
+                                                if (isDel && pin.isNotEmpty()) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    errorMsg = null
+                                                    pin = ""
                                                 }
                                             }
+                                        )
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        if (isDel) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.Backspace,
+                                                contentDescription = "Delete",
+                                                tint = if (pin.isNotEmpty() && enabled) palette.textPrimary else palette.textMuted,
+                                                modifier = Modifier.size(23.dp)
+                                            )
+                                        } else {
+                                            Text(
+                                                text = key,
+                                                color = if (enabled) palette.textPrimary else palette.textMuted,
+                                                fontSize = 25.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
                                         }
                                     }
                                 }
