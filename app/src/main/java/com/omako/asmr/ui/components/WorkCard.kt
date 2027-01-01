@@ -472,6 +472,47 @@ fun PillBadge(
     }
 }
 
+/** Shared borderless filter pill used across online and offline catalogs. */
+@Composable
+fun FilterPillButton(
+    text: String,
+    selected: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    selectedBg: Color,
+    selectedFg: Color,
+    onClick: () -> Unit
+) {
+    val palette = LocalOmakoPalette.current
+    Surface(
+        color = if (selected) selectedBg else palette.bgSurface,
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (selected) selectedFg else palette.textSecondary,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+            Text(
+                text = text,
+                color = if (selected) selectedFg else palette.textSecondary,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+            )
+        }
+    }
+}
+
 @Composable
 fun WorkSkeletonCard(
     isListMode: Boolean,

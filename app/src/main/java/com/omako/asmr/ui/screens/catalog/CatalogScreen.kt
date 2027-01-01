@@ -99,6 +99,7 @@ import com.omako.asmr.player.PlaybackController
 import com.omako.asmr.ui.components.AddToPlaylistDialog
 import com.omako.asmr.ui.components.DownloadSelectSheet
 import com.omako.asmr.ui.components.EmptyStateView
+import com.omako.asmr.ui.components.FilterPillButton
 import com.omako.asmr.ui.components.WorkCard
 import com.omako.asmr.ui.components.WorkSkeletonCard
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -635,7 +636,7 @@ fun CatalogScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box {
-                    CatalogPillButton(
+                    FilterPillButton(
                         text = state.order.label,
                         selected = true,
                         onClick = { showSortMenu = true },
@@ -659,7 +660,7 @@ fun CatalogScreen(
                     }
                 }
 
-                CatalogPillButton(
+                FilterPillButton(
                     text = if (state.sortDesc) "Desc" else "Asc",
                     selected = true,
                     icon = if (state.sortDesc) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward,
@@ -668,7 +669,7 @@ fun CatalogScreen(
                     selectedFg = palette.textPrimary
                 )
 
-                CatalogPillButton(
+                FilterPillButton(
                     text = "Subtitled",
                     selected = state.subtitledOnly,
                     onClick = { viewModel.toggleSubtitledOnly() },
@@ -676,7 +677,7 @@ fun CatalogScreen(
                     selectedFg = palette.accent
                 )
 
-                CatalogPillButton(
+                FilterPillButton(
                     text = "Translate",
                     selected = state.translateTitles,
                     icon = Icons.Default.Translate,
@@ -908,46 +909,6 @@ fun CatalogScreen(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun CatalogPillButton(
-    text: String,
-    selected: Boolean,
-    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
-    selectedBg: Color,
-    selectedFg: Color,
-    onClick: () -> Unit
-) {
-    val palette = LocalOmakoPalette.current
-    Surface(
-        color = if (selected) selectedBg else palette.bgSurface,
-        shape = RoundedCornerShape(20.dp),
-        modifier = Modifier
-            .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (selected) selectedFg else palette.textSecondary,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-            Text(
-                text = text,
-                color = if (selected) selectedFg else palette.textSecondary,
-                fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-            )
         }
     }
 }
