@@ -391,6 +391,30 @@ fun TextPreviewDialog(
     )
 }
 
+@Composable
+private fun DownloadQuickSelectSegment(
+    label: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(9.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = color,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DownloadSelectSheet(
@@ -404,7 +428,6 @@ fun DownloadSelectSheet(
     onConfirmDownload: (List<WorkTrackNode>) -> Unit
 ) {
     val palette = LocalOmakoPalette.current
-    val scope = rememberCoroutineScope()
     val allDownloadable = remember(tree) { WorkDetailRepository.flattenDownloadable(tree) }
     val selectedIds = remember(tree) {
         mutableStateMapOf<String, Boolean>().apply {
@@ -416,15 +439,39 @@ fun DownloadSelectSheet(
     }
     val expandedFolders = remember(tree) { mutableStateMapOf<String, Boolean>() }
     var filterQuery by remember { mutableStateOf("") }
-    var translateTree by remember { mutableStateOf(initialTranslateTree) }
-    var localTranslatedMap by remember(translatedMap) { mutableStateOf(translatedMap) }
-    var isTranslating by remember { mutableStateOf(false) }
+    var translateTree by remember(tree) { mutableStateOf(initialTranslateTree) }
+    var localTranslatedMap by remember(tree) { mutableStateOf(translatedMap) }
+    var isTranslating by remember(tree) { mutableStateOf(false) }
 
-    LaunchedEffect(translateTree) {
-        if (translateTree && onRequestTranslate != null && localTranslatedMap.isEmpty()) {
+    val allTreeTitles = remember(tree) {
+        fun collectTitles(nodes: List<WorkTrackNode>): List<String> = buildList {
+            for (n in nodes) {
+                val trimmed = n.title.trim()
+                if (trimmed.isNotEmpty()) add(trimmed)
+                if (n.children.isNotEmpty()) addAll(collectTitles(n.children))
+            }
+        }
+        collectTitles(tree).distinct()
+    }
+
+    LaunchedEffect(translatedMap) {
+        if (translatedMap.isNotEmpty()) {
+            localTranslatedMap = localTranslatedMap + translatedMap
+        }
+    }
+
+    LaunchedEffect(translateTree, tree) {
+        val hasMissingTreeTranslation = allTreeTitles.any { !localTranslatedMap.containsKey(it) }
+        if (translateTree && onRequestTranslate != null && hasMissingTreeTranslation) {
             isTranslating = true
-            localTranslatedMap = localTranslatedMap + onRequestTranslate()
-            isTranslating = false
+            try {
+                val result = runCatching { onRequestTranslate() }.getOrDefault(emptyMap())
+                if (result.isNotEmpty()) {
+                    localTranslatedMap = localTranslatedMap + result
+                }
+            } finally {
+                isTranslating = false
+            }
         }
     }
 
@@ -481,28 +528,16 @@ fun DownloadSelectSheet(
             )
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Controls: Translate + Expand/Collapse + Quick Select
+            // Tidy 2-row toolbar without horizontal scrolling
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (onRequestTranslate != null) {
                     FilterChip(
                         selected = translateTree,
-                        onClick = {
-                            val next = !translateTree
-                            translateTree = next
-                            if (next && localTranslatedMap.isEmpty()) {
-                                scope.launch {
-                                    isTranslating = true
-                                    localTranslatedMap = localTranslatedMap + onRequestTranslate()
-                                    isTranslating = false
-                                }
-                            }
-                        },
+                        onClick = { translateTree = !translateTree },
                         label = {
                             Text(if (isTranslating) "Translating..." else "Translate", fontSize = 11.sp)
                         },
@@ -515,35 +550,54 @@ fun DownloadSelectSheet(
                             selectedLabelColor = palette.accent
                         )
                     )
+                } else {
+                    Spacer(Modifier.width(1.dp))
                 }
 
-                TextButton(onClick = { allDownloadable.forEach { selectedIds[it.id] = true } }) {
-                    Text("All", color = palette.accent, fontSize = 12.sp)
-                }
-                TextButton(onClick = {
-                    allDownloadable.forEach { selectedIds[it.id] = !savedRelPaths.contains(it.relPath) }
-                }) {
-                    Text("Unsaved", color = palette.success, fontSize = 12.sp)
-                }
-                TextButton(onClick = {
-                    allDownloadable.forEach { selectedIds[it.id] = it.type == TrackNodeType.AUDIO }
-                }) {
-                    Text("Audio Only", color = palette.accentDuo, fontSize = 12.sp)
-                }
-                TextButton(onClick = { allDownloadable.forEach { selectedIds[it.id] = false } }) {
-                    Text("Clear", color = palette.textSecondary, fontSize = 12.sp)
-                }
-                IconButton(onClick = {
-                    collectAllFolderIds(tree).forEach { expandedFolders[it] = true }
-                }, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.UnfoldMore, contentDescription = "Expand All", tint = palette.textSecondary, modifier = Modifier.size(18.dp))
-                }
-                IconButton(onClick = {
-                    collectAllFolderIds(tree).forEach { expandedFolders[it] = false }
-                }, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.UnfoldLess, contentDescription = "Collapse All", tint = palette.textSecondary, modifier = Modifier.size(18.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = {
+                        collectAllFolderIds(tree).forEach { expandedFolders[it] = true }
+                    }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.UnfoldMore, contentDescription = "Expand All", tint = palette.textSecondary, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = {
+                        collectAllFolderIds(tree).forEach { expandedFolders[it] = false }
+                    }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.UnfoldLess, contentDescription = "Collapse All", tint = palette.textSecondary, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Surface(
+                color = palette.bgElevated,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    DownloadQuickSelectSegment("All", palette.accent, Modifier.weight(1f)) {
+                        allDownloadable.forEach { selectedIds[it.id] = true }
+                    }
+                    DownloadQuickSelectSegment("Unsaved", palette.success, Modifier.weight(1f)) {
+                        allDownloadable.forEach { selectedIds[it.id] = !savedRelPaths.contains(it.relPath) }
+                    }
+                    DownloadQuickSelectSegment("Audio", palette.accentDuo, Modifier.weight(1f)) {
+                        allDownloadable.forEach { selectedIds[it.id] = it.type == TrackNodeType.AUDIO }
+                    }
+                    DownloadQuickSelectSegment("Clear", palette.textSecondary, Modifier.weight(1f)) {
+                        allDownloadable.forEach { selectedIds[it.id] = false }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
 
             LazyColumn(
                 modifier = Modifier
@@ -558,8 +612,9 @@ fun DownloadSelectSheet(
                             val leaves = folderLeaves(n)
                             if (leaves.isEmpty()) continue
                             val matchesFilter = q.isEmpty() || leaves.any {
+                                val t = localTranslatedMap[it.title] ?: localTranslatedMap[it.title.trim()]
                                 it.title.contains(q, ignoreCase = true) ||
-                                    (localTranslatedMap[it.title]?.contains(q, ignoreCase = true) == true)
+                                    (t?.contains(q, ignoreCase = true) == true)
                             } || n.title.contains(q, ignoreCase = true)
                             if (!matchesFilter) continue
                             res.add(n to depth)
@@ -568,7 +623,7 @@ fun DownloadSelectSheet(
                                 res.addAll(flattenForDisplay(n.children, depth + 1))
                             }
                         } else if (n.type == TrackNodeType.AUDIO || n.type == TrackNodeType.IMAGE) {
-                            val trans = localTranslatedMap[n.title]
+                            val trans = localTranslatedMap[n.title] ?: localTranslatedMap[n.title.trim()]
                             if (q.isEmpty() || n.title.contains(q, ignoreCase = true) ||
                                 (trans?.contains(q, ignoreCase = true) == true)
                             ) {
@@ -581,7 +636,9 @@ fun DownloadSelectSheet(
 
                 val rows = flattenForDisplay(tree, 0)
                 items(rows, key = { it.first.id }) { (node, depth) ->
-                    val displayTitle = if (translateTree) localTranslatedMap[node.title] ?: node.title else node.title
+                    val displayTitle = if (translateTree) {
+                        localTranslatedMap[node.title] ?: localTranslatedMap[node.title.trim()] ?: node.title
+                    } else node.title
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -685,6 +742,30 @@ fun DownloadSelectSheet(
                 Text("Download Selected (${selectedList.size}$sizeText)", fontWeight = FontWeight.Bold)
             }
         }
+    }
+}
+
+@Composable
+private fun DownloadQuickSelectSegment(
+    label: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(9.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = color,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
     }
 }
 
